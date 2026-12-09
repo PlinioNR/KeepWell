@@ -43,7 +43,7 @@ const photoRateLimit = rateLimit({
 const photoAnalysisRateLimit = rateLimit({
   windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false,
   keyGenerator: req => req.auth.user._id.toString(),
-  message: { error: 'Demasiados pedidos de analise. Tenta novamente dentro de 15 minutos.' }
+  message: { error: 'Demasiados pedidos de análise. Tenta novamente dentro de 15 minutos.' }
 });
 router.post('/photo-analysis', photoAnalysisRateLimit, limitPhotoConcurrency, (req, res, next) => {
   if (!req.is('multipart/form-data')) return res.status(415).json({ error: 'Envia a fotografia como multipart/form-data.' });

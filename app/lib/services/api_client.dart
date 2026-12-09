@@ -22,6 +22,10 @@ class ApiClient {
 
   static const _timeout = Duration(seconds: 10);
 
+  /// As fotos têm mais tempo: a API espera até 15 s pela análise do
+  /// Gemini e o envio de uma imagem é mais pesado do que um pedido JSON.
+  static const _photoTimeout = Duration(seconds: 20);
+
   /// Cabeçalho com o token da sessão.
   ///
   /// É "static" para outros sítios o poderem usar sem criar um ApiClient
@@ -92,20 +96,22 @@ class ApiClient {
             );
       // send() devolve a resposta "aos bocados"; fromStream junta-a toda.
       return http.Response.fromStream(await _client.send(request));
-    });
+    }, timeout: _photoTimeout);
   }
 
   /// Faz o pedido, trata os erros de rede e lê a resposta.
   ///
   /// [request] é uma função que faz o pedido; assim o GET e o POST
-  /// partilham o mesmo tratamento de erros.
+  /// partilham o mesmo tratamento de erros. [timeout] é o tempo máximo
+  /// de espera (10 s por defeito).
   Future<Map<String, dynamic>> _send(
-    Future<http.Response> Function() request,
-  ) async {
+    Future<http.Response> Function() request, {
+    Duration timeout = _timeout,
+  }) async {
     final http.Response response;
 
     try {
-      response = await request().timeout(_timeout);
+      response = await request().timeout(timeout);
     } on TimeoutException {
       throw const ApiException(
         'O servidor está a demorar a responder. Tente novamente.',

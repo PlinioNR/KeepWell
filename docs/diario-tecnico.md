@@ -188,3 +188,51 @@ Guardar comandos e caminhos úteis sem incluir palavras-passe, tokens ou chaves.
 - **Diagnóstico.** O modelo User do Flutter ainda exigia o campo role, substituído na API por houseId e houseRole. A conversão do JSON lançava uma exceção de tipo. O ecrã tratava apenas ApiException e deixava o carregamento ativo.
 - **Solução.** Atualizar User para houseId e houseRole, com os getters canManage e isOwner. Validar toda a resposta antes de guardar o token e o utilizador. Converter respostas inválidas em ApiException e repor o botão no finally do ecrã de login.
 - **Validação.** Os oito testes do serviço de autenticação passaram. O novo caso confirma que uma resposta no formato antigo é rejeitada sem deixar uma sessão parcial. Depois de alinhar os testes de fotografia com XFile, flutter analyze terminou sem problemas e os 36 testes da app passaram. O Rafael confirmou que conseguiu iniciar sessão no Chrome depois de reiniciar a app com o código atualizado.
+
+### 09/12/2026 — validação dos papéis na API real
+
+- **Problema.** A API não arrancou: o MongoDB Atlas recusou a ligação com `SSL alert number 80`.
+- **Diagnóstico.** O IP público do PC tinha mudado e não estava na lista Network Access do Atlas.
+- **Solução.** O Rafael acrescentou o IP atual no Atlas. A API ligou-se à base partilhada.
+- **Validação na base partilhada, sem criar nem alterar dados.** Login das três contas de demonstração com os papéis owner, member e manager na mesma casa. Os três veem os mesmos 7 objetos e os 3 membros; o membro lê as dicas e não recebe o código de convite. 403 em oito ações proibidas: membro cria cuidado, renomeia a casa, gera convite e cria dica; gestor muda papel e remove a dona; dona sai da casa e muda o próprio papel. 404 em objeto, cuidado e dica inexistentes. 409 quando o membro tenta apagar um objeto com cuidados, e o objeto continua a existir. As três sessões terminaram com logout.
+- **Validação em base descartável.** `npm.cmd run test:houses` passou (papéis, convites, isolamento entre casas, fotografias, cuidados, dicas, notificações e concorrência) e removeu a base temporária. `npm.cmd test` passou com 30 testes; no Flutter, `flutter analyze` sem problemas e 47 testes aprovados.
+- **Pendente.** Percorrer os ecrãs Flutter com as três contas. O `api/.env` não tem `GEMINI_API_KEY`, por isso a análise de fotografias ainda não pode ser testada.
+
+### 09/12/2026 — ecrãs Flutter validados com os três papéis
+
+- **Contexto.** API ligada à base partilhada e app no Chrome (`flutter run -d chrome --web-port 8080`). O Rafael percorreu os ecrãs com as três contas de demonstração; as confirmações foram canceladas para não alterar os dados.
+- **Dona (Ana).** Início com resumo da semana, próximos cuidados e objetos; lista com 7 objetos, pesquisa e filtro por categoria; Detalhe com histórico e dicas com + e lápis; Cuidados com +, chips e confirmação ao concluir; A minha casa com código de convite, 3 membros e caixa para mudar papel ou remover; sem SAIR DA CASA.
+- **Gestor.** Mesmos 7 objetos; Adicionar cuidado, + e lápis nas dicas, + e concluir em Cuidados; A minha casa com código de convite, membros sem seta e SAIR DA CASA.
+- **Membro (Bruno).** + de objeto, lápis e caixote no Detalhe; sem Adicionar cuidado; dicas só de leitura e link de vídeo aberto fora da app; Cuidados sem + e sem concluir; A minha casa sem código, membros sem seta e com SAIR DA CASA. Eliminar um objeto com cuidados mostrou a mensagem de recusa (409) e o objeto continuou na lista.
+- **Resultado.** Os ecrãs respeitam os papéis definidos em `docs/casas.md` e ficam coerentes com as respostas 403/409 da API.
+- **Pendente.** Análise de fotografias com o Gemini (falta `GEMINI_API_KEY` no `api/.env`) e as suas falhas controladas; endereço da API para telemóvel real; persistência das fotografias para a demonstração.
+
+### 09/12/2026 — análise de fotografias com o Gemini e falhas controladas
+
+- **Contexto.** API com GEMINI_MODEL=gemini-3.1-flash-lite e a chave do `api/.env`. Pedidos a POST /objects/photo-analysis com a conta do gestor. As falhas do Google foram simuladas com um ficheiro pré-carregado com `node --import`, que substitui o `fetch` apenas para o endereço do Gemini, sem alterar o código da API. Cada cenário correu numa instância própria noutra porta.
+- **Validação.**
+  - Imagem de uma caneca: 200 em 5,9 s, nome “Chávena”, categoria do catálogo e quatro sugestões de cuidados.
+  - Captura de um jogo, sem objeto: 200 com name e categoryId a null e sem sugestões. A app mostra “Não foi possível identificar o objeto. Preencha à mão.”
+  - Ficheiro de texto com extensão .jpg: 415, recusado pelo sharp antes de chegar ao Gemini.
+  - Google indisponível (503) e resposta incompleta (finishReason MAX_TOKENS): 502.
+  - Google sem resposta: 504 ao fim de 15,1 s.
+  - Chave vazia: 503.
+- **Comportamento da app (lido no código, não exercitado no ecrã).** `add_object_screen.dart` apanha a ApiException, mostra a mensagem num SnackBar e deixa o formulário editável, por isso o objeto pode ser criado à mão.
+- **Problemas encontrados.**
+  - As mensagens de erro da análise não têm acentos (“Nao foi possivel analisar…”, “A analise de fotografias esta indisponivel.”, “Demasiados pedidos de analise…”) e aparecem tal e qual no SnackBar da app.
+  - A app desiste ao fim de 10 s (`ApiClient._timeout`) e a API espera até 15 s pelo Gemini. Entre 10 e 15 s a pessoa vê “O servidor está a demorar a responder” e perde uma sugestão que ainda podia chegar. O preenchimento manual continua disponível.
+- **Correção.** As três mensagens passaram a ter acentos em `object-photo-analysis.js` e `routes/objects.js`. Na app, `ApiClient.sendPhoto` usa um tempo de espera de 20 s (`_photoTimeout`); os outros pedidos mantêm 10 s.
+- **Validação da correção.** `npm.cmd test` com 30 testes aprovados. Os cenários de chave vazia (503) e sem resposta (504 em 15,1 s) devolvem as mensagens acentuadas. `flutter analyze` sem problemas e 47 testes aprovados. O caso de 10 a 15 s não foi exercitado na app.
+
+### 09/12/2026 — endereço da API para telemóvel real
+
+- **Alteração.** `api_config.dart` lê o endereço de `--dart-define=API_URL=...`. Sem esse valor, mantém `http://localhost:3000` no Chrome e `http://10.0.2.2:3000` no emulador. O comando está no `app/README.md`.
+- **Validação.** `flutter analyze` sem problemas e 47 testes aprovados. Um teste temporário confirmou o valor por defeito e o valor passado por `API_URL`. A API respondeu ao `/health` pelo IP do PC na rede Wi-Fi.
+- **Pendente.** Teste num telemóvel Android, que não estava disponível. Antes disso, a rede Wi-Fi do PC está como Pública e não há regra da firewall para a porta 3000: mudar a rede para Privada e criar a regra de entrada TCP 3000 só no perfil Privado.
+
+### 09/12/2026 — fotografias para a demonstração
+
+- **Como funciona.** A base de dados é partilhada no Atlas, mas cada fotografia fica no disco do PC que corre a API (`api/storage/object-photos`, fora do Git). A base guarda apenas o nome do ficheiro em `photoKey`. Os ficheiros continuam no disco quando a API é reiniciada.
+- **Verificação.** `npm.cmd run check:photos` no PC do Rafael: 2 objetos com fotografia na base e 1 ficheiro no disco. Falta o ficheiro do objeto “Portátil”, da casa de demonstração, cuja fotografia foi alterada a 20/11. A fotografia do “Portátil pessoal”, da casa do Rafael, existe.
+- **Diagnóstico provável.** A fotografia do “Portátil” foi enviada com a API a correr noutro PC, provavelmente o do Plinio. Cada PC só serve as fotografias que recebeu.
+- **Pendente.** Escolher o PC que corre a API na demonstração e juntar nele os ficheiros de `api/storage/object-photos` dos dois PCs, depois repetir `check:photos` até indicar 0 referências sem ficheiro.
