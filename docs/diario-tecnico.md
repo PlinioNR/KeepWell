@@ -236,3 +236,10 @@ Guardar comandos e caminhos úteis sem incluir palavras-passe, tokens ou chaves.
 - **Verificação.** `npm.cmd run check:photos` no PC do Rafael: 2 objetos com fotografia na base e 1 ficheiro no disco. Falta o ficheiro do objeto “Portátil”, da casa de demonstração, cuja fotografia foi alterada a 20/11. A fotografia do “Portátil pessoal”, da casa do Rafael, existe.
 - **Diagnóstico provável.** A fotografia do “Portátil” foi enviada com a API a correr noutro PC, provavelmente o do Plinio. Cada PC só serve as fotografias que recebeu.
 - **Pendente.** Escolher o PC que corre a API na demonstração e juntar nele os ficheiros de `api/storage/object-photos` dos dois PCs, depois repetir `check:photos` até indicar 0 referências sem ficheiro.
+
+### 09/12/2026 — tempo de resposta do Gemini
+
+- **Medição.** Script fora do repositório com o mesmo prompt e esquema da API, 3 pedidos por variante, foto de 1600×1200. Com o pedido atual, a mediana foi 2,5 s. As variantes com sugestões curtas, foto de 768 px ou raciocínio mínimo ficaram entre 1,0 e 1,2 s, dentro da variação normal.
+- **Conclusões.** O modelo já não usa tokens de raciocínio. A foto mais pequena não reduziu os tokens de entrada (1405 nos dois casos). Houve picos de cerca de 12 s em 2 de 15 pedidos, independentes da variante, do lado da Google.
+- **Quota.** Ao repetir as medições, a chave atingiu o limite do plano gratuito (429). Na API, este caso aparece como 502 e a app pede preenchimento manual.
+- **Decisão.** Não alterar o código antes da entrega. Na demonstração, evitar gastar a quota antes de apresentar e ter um objeto preparado para registo manual. Melhoria opcional futura: pedir 3 sugestões curtas.
