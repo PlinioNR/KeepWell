@@ -1,3 +1,5 @@
+import { cleanLine, httpError } from '../validation.js';
+
 // Regras da coleção users. O MongoDB valida também escritas feitas fora da API.
 export const userValidator = {
   $jsonSchema: {
@@ -29,30 +31,24 @@ export const userValidator = {
   }
 };
 
-export function normalizeUserName(name) {
-  if (typeof name !== 'string' || name.trim().length < 2 || name.trim().length > 100) {
-    throw new Error('O nome deve ter entre 2 e 100 caracteres.');
-  }
-  return name.trim();
+export const normalizeUserName = name => cleanLine(name, 2, 100, 'O nome deve ter entre 2 e 100 caracteres.');
+
+// Email em minúsculas e sem espaços. Verificação básica: não confirma que a caixa de correio existe.
+export function normalizeEmail(email) {
+  const text = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (text.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) throw httpError(400, 'Indica um email válido.');
+  return text;
 }
 
-// Recebe um hash já calculado pelo serviço de registo/autenticação, não a palavra-passe.
-// Apenas escolhemos os campos permitidos: nunca copiamos todo o pedido do cliente.
+// Recebe um hash já calculado pelo serviço de registo, nunca a palavra-passe.
+// Só escolhemos os campos permitidos: nunca copiamos todo o pedido do cliente.
 export function buildUser({ name, email, passwordHash } = {}) {
-  const normalizedName = normalizeUserName(name);
-  if (typeof email !== 'string') throw new Error('Indica um email válido.');
-  const normalizedEmail = email.trim().toLowerCase();
-  // Verificação de formato básica; não confirma que a caixa de correio existe.
-  if (normalizedEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-    throw new Error('Indica um email válido.');
-  }
   if (typeof passwordHash !== 'string' || !passwordHash.trim()) {
     throw new Error('É necessário fornecer o hash da palavra-passe.');
   }
-
   const now = new Date();
   return {
-    name: normalizedName, email: normalizedEmail, passwordHash,
+    name: normalizeUserName(name), email: normalizeEmail(email), passwordHash,
     createdAt: now, updatedAt: now
   };
 }
@@ -96,6 +92,3 @@ export async function setupUsers(database) {
     collation: { locale: 'en', strength: 2 }
   });
 }
-
-
-

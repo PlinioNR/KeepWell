@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ObjectId } from 'mongodb';
 import { buildObject, toPublicObject } from '../src/models/object.js';
-import { parseObjectPagination } from '../src/services/objects.js';
+import { parsePagination } from '../src/validation.js';
 const userId = new ObjectId();
 const categoryId = new ObjectId().toString();
 
@@ -26,10 +26,10 @@ test('a representação pública não inclui campos internos', () => {
 });
 
 test('limita a paginação e rejeita parâmetros com tipos incorretos', () => {
-  assert.deepEqual(parseObjectPagination(), { page: 1, pageSize: 20 });
-  assert.deepEqual(parseObjectPagination({ page: '2', pageSize: '100' }), { page: 2, pageSize: 100 });
+  assert.deepEqual(parsePagination(), { page: 1, pageSize: 20 });
+  assert.deepEqual(parsePagination({ page: '2', pageSize: '100' }), { page: 2, pageSize: 100 });
   for (const query of [{ page: '0' }, { page: '-1' }, { pageSize: '101' }, { page: ['1','2'] }, { userId: 'externo' }]) {
-    assert.throws(() => parseObjectPagination(query), { status: 400 });
+    assert.throws(() => parsePagination(query), { status: 400 });
   }
 });
 

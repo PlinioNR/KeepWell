@@ -1,3 +1,4 @@
+import { httpError } from '../validation.js';
 import { mkdir, writeFile, readFile, unlink, open } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { isAbsolute, join } from 'node:path';
@@ -23,10 +24,10 @@ function photoPath(key) {
 
 export async function normalizePhoto(buffer) {
   if (!Buffer.isBuffer(buffer) || !buffer.length) {
-    throw Object.assign(new Error('Envia uma fotografia no campo photo.'), { status: 400 });
+    throw httpError(400, 'Envia uma fotografia no campo photo.');
   }
   if (buffer.length > maxPhotoBytes) {
-    throw Object.assign(new Error('A fotografia deve ter no máximo 5 MiB.'), { status: 413 });
+    throw httpError(413, 'A fotografia deve ter no máximo 5 MiB.');
   }
   try {
     const image = sharp(buffer, { failOn: 'warning', limitInputPixels: 25000000 });
@@ -38,7 +39,7 @@ export async function normalizePhoto(buffer) {
     return await image.rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
       .flatten({ background: '#ffffff' }).jpeg({ quality: 85 }).toBuffer();
   } catch {
-    throw Object.assign(new Error('Imagem inválida. Usa JPEG, PNG ou WebP estático com até 25 megapíxeis.'), { status: 415 });
+    throw httpError(415, 'Imagem inválida. Usa JPEG, PNG ou WebP estático com até 25 megapíxeis.');
   }
 }
 
@@ -52,7 +53,7 @@ export async function writePhotoFile(buffer) {
 export async function readPhotoFile(key) {
   try { return await readFile(photoPath(key)); }
   catch (error) {
-    if (error.code === 'ENOENT') throw Object.assign(new Error('Fotografia não encontrada.'), { status: 404 });
+    if (error.code === 'ENOENT') throw httpError(404, 'Fotografia não encontrada.');
     throw error;
   }
 }

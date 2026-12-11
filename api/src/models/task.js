@@ -1,66 +1,39 @@
-import { ObjectId } from 'mongodb';
+import { checkFields, cleanLine, cleanText, httpError, parseDate, parseId } from '../validation.js';
 
-export function parseTaskId(id) {
-  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) {
-    throw Object.assign(new Error('Identificador de cuidado inválido.'), { status: 400 });
-  }
-  return new ObjectId(id);
-}
+export const parseTaskId = id => parseId(id, 'Identificador de cuidado inválido.');
+export const validateTaskDate = value => parseDate(value, 'A data prevista deve ser uma data válida AAAA-MM-DD.');
 
-export function validateTaskDate(dueOn) {
-  if (typeof dueOn !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dueOn)) {
-    throw Object.assign(new Error('A data prevista deve usar AAAA-MM-DD.'), { status: 400 });
-  }
-  const date = new Date(`${dueOn}T00:00:00.000Z`);
-  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== dueOn) {
-    throw Object.assign(new Error('A data prevista não existe no calendário.'), { status: 400 });
-  }
-  return dueOn;
-}
-
+// Valida o pedido e devolve o cuidado a guardar.
+// O estado e as datas internas são definidos pelo servidor, nunca pelo cliente.
 export function buildTask(body, userId) {
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some(key => !['objectId', 'title', 'description', 'dueOn', 'repeatEveryDays', 'reminderEnabled'].includes(key))) {
-    throw Object.assign(new Error('Envia apenas objectId, title, description, dueOn, repeatEveryDays e reminderEnabled.'), { status: 400 });
+  checkFields(body, ['objectId', 'title', 'description', 'dueOn', 'repeatEveryDays', 'reminderEnabled'],
+    'Envia apenas objectId, title, description, dueOn, repeatEveryDays e reminderEnabled.');
+  const { reminderEnabled = false, repeatEveryDays = null } = body;
+  if (typeof reminderEnabled !== 'boolean') throw httpError(400, 'reminderEnabled deve ser true ou false.');
+  // null = não repete; senão, número de dias até ao próximo cuidado.
+  if (repeatEveryDays !== null && !(Number.isInteger(repeatEveryDays) && repeatEveryDays >= 1 && repeatEveryDays <= 365)) {
+    throw httpError(400, 'A repetição deve ser null ou um número inteiro de 1 a 365 dias.');
   }
-  if (typeof body.objectId !== 'string' || !/^[a-f0-9]{24}$/i.test(body.objectId)) {
-    throw Object.assign(new Error('Seleciona um objeto válido.'), { status: 400 });
-  }
-  if (typeof body.title !== 'string') {
-    throw Object.assign(new Error('Indica o título do cuidado.'), { status: 400 });
-  }
-  const title = body.title.trim().replace(/\s+/gu, ' ');
-  if ([...title].length < 2 || [...title].length > 120) {
-    throw Object.assign(new Error('O título deve ter entre 2 e 120 caracteres.'), { status: 400 });
-  }
-  const rawDescription = body.description === undefined ? '' : body.description;
-  if (typeof rawDescription !== 'string' || [...rawDescription.trim()].length > 1000) {
-    throw Object.assign(new Error('A descrição do cuidado deve ser texto com até 1000 caracteres.'), { status: 400 });
-  }
-  const description = rawDescription.trim();
-  const dueOn = validateTaskDate(body.dueOn);
-  const reminderEnabled = body.reminderEnabled === undefined ? false : body.reminderEnabled;
-  if (typeof reminderEnabled !== 'boolean') {
-    throw Object.assign(new Error('reminderEnabled deve ser true ou false.'), { status: 400 });
-  }
-  const repeatEveryDays = body.repeatEveryDays ?? null;
-  if (repeatEveryDays !== null &&
-      (!Number.isInteger(repeatEveryDays) || repeatEveryDays < 1 || repeatEveryDays > 365)) {
-    throw Object.assign(new Error('A repetição deve ser null ou um número inteiro de 1 a 365 dias.'), { status: 400 });
-  }
-  if (!(userId instanceof ObjectId)) throw new Error('Utilizador autenticado inválido.');
   const now = new Date();
-  // Estado e datas internas são definidos pelo servidor, não pelo cliente.
-  return { objectId: new ObjectId(body.objectId), userId, title, description, dueOn, repeatEveryDays, reminderEnabled,
-    status: 'pending', completedAt: null, notes: '', createdAt: now, updatedAt: now };
+  return {
+    objectId: parseId(body.objectId, 'Seleciona um objeto válido.'),
+    userId,
+    title: cleanLine(body.title, 2, 120, 'O título deve ter entre 2 e 120 caracteres.'),
+    description: cleanText(body.description, 1000, 'A descrição do cuidado deve ser texto com até 1000 caracteres.'),
+    dueOn: validateTaskDate(body.dueOn),
+    repeatEveryDays, reminderEnabled,
+    status: 'pending', completedAt: null, notes: '', createdAt: now, updatedAt: now
+  };
 }
 
+// Lista explícita dos campos que saem na resposta da API.
 export function toPublicTask(task) {
-  return { id: task._id.toString(), objectId: task.objectId.toString(), title: task.title,
-    description: task.description ?? '',
-    reminderEnabled: task.reminderEnabled ?? false,
-    dueOn: task.dueOn, repeatEveryDays: task.repeatEveryDays ?? null, status: task.status, completedAt: task.completedAt, notes: task.notes ?? '',
-    createdAt: task.createdAt, updatedAt: task.updatedAt };
+  return {
+    id: task._id.toString(), objectId: task.objectId.toString(), title: task.title,
+    description: task.description ?? '', reminderEnabled: task.reminderEnabled ?? false,
+    dueOn: task.dueOn, repeatEveryDays: task.repeatEveryDays ?? null, status: task.status,
+    completedAt: task.completedAt, notes: task.notes ?? '', createdAt: task.createdAt, updatedAt: task.updatedAt
+  };
 }
 
 export async function setupTasks(database) {
@@ -99,7 +72,3 @@ export async function setupTasks(database) {
   await database.collection('tasks').createIndex({ objectId: 1 }, { name: 'tasks_object' });
   await database.collection('tasks').createIndex({ userId: 1, objectId: 1, status: 1, completedAt: -1, _id: -1 }, { name: 'tasks_object_history' });
 }
-
-
-
-

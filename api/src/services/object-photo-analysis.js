@@ -1,3 +1,4 @@
+import { httpError } from '../validation.js';
 import { getDatabase } from '../database.js';
 import { normalizePhoto } from '../storage/photo-files.js';
 
@@ -31,7 +32,7 @@ export async function analyzeObjectPhoto(buffer) {
   const key = process.env.GEMINI_API_KEY?.trim();
   const model = process.env.GEMINI_MODEL?.trim();
   if (!key || !model) {
-    throw Object.assign(new Error('A análise de fotografias está indisponível.'), { status: 503 });
+    throw httpError(503, 'A análise de fotografias está indisponível.');
   }
 
   const image = await normalizePhoto(buffer);
@@ -76,7 +77,7 @@ export async function analyzeObjectPhoto(buffer) {
     }
   } catch (error) {
     const status = error.name === 'TimeoutError' ? 504 : 502;
-    throw Object.assign(new Error('Não foi possível analisar a fotografia. Podes continuar manualmente.'), { status });
+    throw httpError(status, 'Não foi possível analisar a fotografia. Podes continuar manualmente.');
   }
 
   const suggestedName = typeof result.name === 'string'

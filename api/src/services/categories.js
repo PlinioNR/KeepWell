@@ -1,38 +1,28 @@
-import { ObjectId } from 'mongodb';
 import { getDatabase, withDatabaseTransaction } from '../database.js';
 import { buildCategory, toPublicCategory } from '../models/category.js';
+import { checkFields, httpError, parseId, parseSearch } from '../validation.js';
 
-export function parseCategoryId(id) {
-  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) {
-    throw Object.assign(new Error('Identificador de categoria inválido.'), { status: 400 });
-  }
-  return new ObjectId(id);
-}
+const notFound = () => httpError(404, 'Categoria não encontrada.');
 
+export const parseCategoryId = id => parseId(id, 'Identificador de categoria inválido.');
+
+// Valida uma categoria nova ou, com current, junta as alterações à categoria atual.
 export function validateCategoryInput(body, current) {
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).some(key => !['name', 'icon', 'description'].includes(key)) || !Object.keys(body).length) {
-    throw Object.assign(new Error('Envia name, icon e/ou description, sem campos adicionais.'), { status: 400 });
-  }
-  try { return buildCategory(current ? { name: current.name, icon: current.icon ?? 'package', description: current.description ?? '', ...body } : body); }
-  catch (error) { throw Object.assign(new Error(error.message), { status: 400 }); }
+  checkFields(body, ['name', 'icon', 'description'], 'Envia name, icon e/ou description, sem campos adicionais.', true);
+  return buildCategory(current
+    ? { name: current.name, icon: current.icon ?? 'package', description: current.description ?? '', ...body }
+    : body);
 }
 
+// O índice único do nome devolve o código 11000 quando o nome já existe.
 function duplicateError(error) {
-  if (error.code === 11000) {
-    return Object.assign(new Error('Já existe uma categoria com este nome.'), { status: 409 });
-  }
-  return error;
+  return error.code === 11000 ? httpError(409, 'Já existe uma categoria com este nome.') : error;
 }
 
 export function parseCategorySearch(query = {}) {
-  if (Object.keys(query).some(key => key !== 'search') ||
-      (query.search !== undefined && typeof query.search !== 'string')) {
-    throw Object.assign(new Error('Usa apenas search com um texto único.'), { status: 400 });
-  }
-  const search = (query.search ?? '').trim().replace(/\s+/gu, ' ');
-  if ([...search].length > 60) throw Object.assign(new Error('A pesquisa deve ter até 60 caracteres.'), { status: 400 });
-  return search ? { name: { $regex: search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), $options: 'i' } } : {};
+  checkFields(query, ['search'], 'Usa apenas search com um texto único.');
+  const name = parseSearch(query.search, 60);
+  return name ? { name } : {};
 }
 
 export async function listCategories(query = {}) {
@@ -43,7 +33,7 @@ export async function listCategories(query = {}) {
 
 export async function getCategory(id) {
   const category = await getDatabase().collection('categories').findOne({ _id: parseCategoryId(id) });
-  if (!category) throw Object.assign(new Error('Categoria não encontrada.'), { status: 404 });
+  if (!category) throw notFound();
   return toPublicCategory(category);
 }
 
@@ -59,34 +49,30 @@ export async function updateCategory(id, body) {
   const _id = parseCategoryId(id);
   const collection = getDatabase().collection('categories');
   const current = await collection.findOne({ _id });
-  if (!current) throw Object.assign(new Error('Categoria não encontrada.'), { status: 404 });
+  if (!current) throw notFound();
   const category = validateCategoryInput(body, current);
+  // Grava só os campos enviados.
   const changes = { updatedAt: category.updatedAt };
-  for (const key of ['name', 'icon', 'description']) {
-    if (Object.hasOwn(body, key)) changes[key] = category[key];
-  }
+  for (const key of Object.keys(body)) changes[key] = category[key];
   try {
     const updated = await collection.findOneAndUpdate({ _id }, { $set: changes }, { returnDocument: 'after' });
-    if (!updated) throw Object.assign(new Error('Categoria não encontrada.'), { status: 404 });
+    if (!updated) throw notFound();
     return toPublicCategory(updated);
   } catch (error) { throw duplicateError(error); }
 }
+
 export async function deleteCategory(id) {
   const _id = parseCategoryId(id);
   return withDatabaseTransaction(async (database, session) => {
-    // Obtém uma escrita na mesma categoria usada pela criação de objetos.
+    // Escreve na categoria (referenceVersion) tal como a criação de objetos:
+    // assim as duas transações não podem passar ao mesmo tempo e não ficam objetos órfãos.
     const category = await database.collection('categories').findOneAndUpdate(
-      { _id }, { $inc: { referenceVersion: 1 } },
-      { session, returnDocument: 'after', projection: { _id: 1 } }
+      { _id }, { $inc: { referenceVersion: 1 } }, { session, projection: { _id: 1 } }
     );
-    if (!category) throw Object.assign(new Error('Categoria não encontrada.'), { status: 404 });
-    // Operações da mesma transação são executadas em sequência.
+    if (!category) throw notFound();
     const object = await database.collection('objects').findOne({ categoryId: _id }, { session, projection: { _id: 1 } });
     const tip = await database.collection('tips').findOne({ categoryId: _id }, { session, projection: { _id: 1 } });
-    if (object || tip) {
-      throw Object.assign(new Error('A categoria está associada a objetos ou dicas e não pode ser eliminada.'), { status: 409 });
-    }
+    if (object || tip) throw httpError(409, 'A categoria está associada a objetos ou dicas e não pode ser eliminada.');
     await database.collection('categories').deleteOne({ _id }, { session });
   });
 }
-

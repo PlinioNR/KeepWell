@@ -1,32 +1,26 @@
-// Catálogo inicial: o Flutter associa cada chave ao respetivo ícone Lucide.
+import { cleanLine, cleanText, httpError } from '../validation.js';
+
+// Catálogo de ícones: o Flutter associa cada chave ao respetivo ícone Lucide.
 export const categoryIcons = ['package', 'plug', 'armchair', 'bike', 'shirt', 'wrench', 'laptop', 'car'];
 
-// Categoria partilhada pelos objetos e, futuramente, pelas dicas.
+// Valida e devolve a categoria a guardar (as categorias são criadas pelo seed).
 export function buildCategory({ name, icon = 'package', description = '' } = {}) {
-  if (typeof name !== 'string') throw new Error('Indica o nome da categoria.');
-  // Remove espaços nas extremidades e reduz espaços repetidos a um só.
-  const normalizedName = name.trim().replace(/\s+/gu, ' ');
-  if ([...normalizedName].length < 2 || [...normalizedName].length > 60) {
-    throw new Error('O nome da categoria deve ter entre 2 e 60 caracteres.');
-  }
-  if (typeof icon !== 'string' || !categoryIcons.includes(icon)) {
-    throw new Error('Seleciona um ícone válido do catálogo.');
-  }
-  if (typeof description !== 'string' || [...description.trim()].length > 500) {
-    throw new Error('A descrição deve ser texto com até 500 caracteres.');
-  }
+  if (!categoryIcons.includes(icon)) throw httpError(400, 'Seleciona um ícone válido do catálogo.');
   const now = new Date();
-  return { name: normalizedName, icon, description: description.trim(), createdAt: now, updatedAt: now };
+  return {
+    name: cleanLine(name, 2, 60, 'O nome da categoria deve ter entre 2 e 60 caracteres.'),
+    icon,
+    description: cleanText(description, 500, 'A descrição deve ser texto com até 500 caracteres.'),
+    createdAt: now, updatedAt: now
+  };
 }
 
+// Categorias antigas podem não ter ícone ou descrição: usa os valores por defeito.
 export function toPublicCategory(category) {
   return {
-    id: category._id.toString(), 
-    name: category.name,
-    icon: category.icon ?? 'package',
-    description: category.description ?? '',
-    createdAt: category.createdAt, 
-    updatedAt: category.updatedAt
+    id: category._id.toString(), name: category.name,
+    icon: category.icon ?? 'package', description: category.description ?? '',
+    createdAt: category.createdAt, updatedAt: category.updatedAt
   };
 }
 
@@ -58,5 +52,3 @@ export async function setupCategories(database) {
     collation: { locale: 'pt', strength: 2 }
   });
 }
-
-

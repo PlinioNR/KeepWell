@@ -1,3 +1,4 @@
+import { httpError } from '../validation.js';
 import multer from 'multer';
 import { maxPhotoBytes } from '../storage/photo-files.js';
 
@@ -18,7 +19,7 @@ const uploadPhoto = multer({
   limits: { fileSize: maxPhotoBytes, files: 1, fields: 0, parts: 1, fieldNameSize: 20 },
   fileFilter(_req, file, callback) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) {
-      return callback(Object.assign(new Error('Usa uma fotografia JPEG, PNG ou WebP.'), { status: 415 }));
+      return callback(httpError(415, 'Usa uma fotografia JPEG, PNG ou WebP.'));
     }
     // A validação do conteúdo real é feita depois pelo sharp, além deste MIME.
     callback(null, true);
@@ -29,7 +30,7 @@ export function receivePhoto(req, res, next) {
   uploadPhoto(req, res, error => {
     const invalidMultipart = ['Multipart: Boundary not found', 'Unexpected end of form', 'Malformed part header'];
     if (error && invalidMultipart.includes(error.message)) {
-      return next(Object.assign(new Error('Pedido multipart inválido ou incompleto.'), { status: 400 }));
+      return next(httpError(400, 'Pedido multipart inválido ou incompleto.'));
     }
     next(error);
   });

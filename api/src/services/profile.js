@@ -2,47 +2,32 @@ import { validateLogin } from './authentication.js';
 import { verifyPassword } from '../security/password.js';
 import { getDatabase } from '../database.js';
 import { normalizeUserName, toPublicUser } from '../models/user.js';
+import { checkFields, httpError } from '../validation.js';
 
 export async function updateProfile(userId, body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      Object.keys(body).length !== 1 || !Object.hasOwn(body, 'name')) {
-    throw Object.assign(new Error('Envia apenas name.'), { status: 400 });
-  }
-  let name;
-  try {
-    name = normalizeUserName(body.name);
-  } catch (error) {
-    throw Object.assign(error, { status: 400 });
-  }
+  checkFields(body, ['name'], 'Envia apenas name.', true);
   const user = await getDatabase().collection('users').findOneAndUpdate(
-    { _id: userId }, { $set: { name, updatedAt: new Date() } }, { returnDocument: 'after' }
+    { _id: userId }, { $set: { name: normalizeUserName(body.name), updatedAt: new Date() } }, { returnDocument: 'after' }
   );
-  if (!user) throw Object.assign(new Error('Conta não encontrada.'), { status: 404 });
+  if (!user) throw httpError(404, 'Conta não encontrada.');
   return toPublicUser(user);
 }
 
-
+// Mudar o email exige a palavra-passe atual.
 export async function updateEmail(user, body) {
   const { email, password } = validateLogin(body);
-  if (!await verifyPassword(password, user.passwordHash)) {
-    throw Object.assign(new Error('Palavra-passe atual incorreta.'), { status: 401 });
-  }
-
+  if (!await verifyPassword(password, user.passwordHash)) throw httpError(401, 'Palavra-passe atual incorreta.');
   try {
-    // Confirma que as credenciais verificadas ainda são as da conta no momento da escrita.
+    // O filtro confirma que o email e a palavra-passe não mudaram entretanto.
     const updated = await getDatabase().collection('users').findOneAndUpdate(
       { _id: user._id, passwordHash: user.passwordHash, email: user.email },
       { $set: { email, updatedAt: new Date() } },
       { returnDocument: 'after' }
     );
-    if (!updated) {
-      throw Object.assign(new Error('A conta foi alterada entretanto. Tenta novamente.'), { status: 409 });
-    }
+    if (!updated) throw httpError(409, 'A conta foi alterada entretanto. Tenta novamente.');
     return toPublicUser(updated);
   } catch (error) {
-    if (error.code === 11000) {
-      throw Object.assign(new Error('Este email já está em uso.'), { status: 409 });
-    }
+    if (error.code === 11000) throw httpError(409, 'Este email já está em uso.');
     throw error;
   }
 }

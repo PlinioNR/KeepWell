@@ -2,43 +2,31 @@ import { withDatabaseTransaction } from '../database.js';
 import { buildHouse } from '../models/house.js';
 import { buildUser, toPublicUser } from '../models/user.js';
 import { hashPassword, validatePassword } from '../security/password.js';
+import { checkFields, httpError } from '../validation.js';
 
-// Faz apenas validação e normalização. Não calcula o hash nem escreve na BD.
+// Só valida e normaliza: não calcula o hash nem escreve na BD.
 export function validateRegistration(body) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
-    throw Object.assign(new Error('Envia um objeto JSON com name, email e password.'), { status: 400 });
-  }
-  const allowedFields = ['name', 'email', 'password'];
-  if (Object.keys(body).some((field) => !allowedFields.includes(field))) {
-    throw Object.assign(new Error('O registo aceita apenas name, email e password.'), { status: 400 });
-  }
+  checkFields(body, ['name', 'email', 'password'], 'O registo aceita apenas name, email e password.');
   validatePassword(body.password);
-  let normalized;
-  try {
-    // Reutiliza as regras do modelo antes de gastar recursos no hash real.
-    normalized = buildUser({ name: body.name, email: body.email, passwordHash: 'validation-only' });
-  } catch (error) {
-    throw Object.assign(new Error(error.message), { status: 400 });
-  }
-  return { name: normalized.name, email: normalized.email, password: body.password };
+  // Reutiliza as regras do modelo antes de gastar tempo a calcular o hash real.
+  const { name, email } = buildUser({ name: body.name, email: body.email, passwordHash: 'validation-only' });
+  return { name, email, password: body.password };
 }
 
+// Cria a conta e a casa inicial (com a pessoa como dona) na mesma transação.
 export async function registerUser(body) {
   const { name, email, password } = validateRegistration(body);
-  const passwordHash = await hashPassword(password);
-  const user = buildUser({ name, email, passwordHash });
+  const user = buildUser({ name, email, passwordHash: await hashPassword(password) });
   try {
-    // O índice único impede duplicados mesmo quando os pedidos chegam ao mesmo tempo.
     return await withDatabaseTransaction(async (database, session) => {
       const { insertedId: houseId } = await database.collection('houses').insertOne(buildHouse(user.name), { session });
       const owner = { ...user, houseId, houseRole: 'owner' };
-      const { insertedId: userId } = await database.collection('users').insertOne(owner, { session });
-      return toPublicUser({ ...owner, _id: userId });
+      const { insertedId } = await database.collection('users').insertOne(owner, { session });
+      return toPublicUser({ ...owner, _id: insertedId });
     });
   } catch (error) {
-    if (error.code === 11000) {
-      throw Object.assign(new Error('Já existe uma conta com este email.'), { status: 409 });
-    }
+    // O índice único do email impede duplicados, mesmo com pedidos ao mesmo tempo.
+    if (error.code === 11000) throw httpError(409, 'Já existe uma conta com este email.');
     throw error;
   }
 }

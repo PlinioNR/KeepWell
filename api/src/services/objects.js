@@ -1,82 +1,48 @@
 import { lockHouseActor } from './house-access.js';
 import { buildTaskFilter } from './tasks.js';
 import { removePhotoFile } from '../storage/photo-files.js';
-import { ObjectId } from 'mongodb';
 import { getDatabase, withDatabaseTransaction } from '../database.js';
 import { buildObject, parseObjectId, toPublicObject } from '../models/object.js';
+import { checkFields, httpError, parseId, parsePagination, parseSearch } from '../validation.js';
+
+const notFound = () => httpError(404, 'Objeto não encontrado.');
+
+// Confirma que a categoria existe, escrevendo nela (referenceVersion é só um contador técnico).
+// deleteCategory escreve na mesma categoria: as duas transações não podem passar ao mesmo tempo,
+// por isso nunca fica um objeto ligado a uma categoria apagada.
+async function lockCategory(database, session, categoryId) {
+  const category = await database.collection('categories').findOneAndUpdate(
+    { _id: categoryId }, { $inc: { referenceVersion: 1 } }, { session, projection: { _id: 1 } }
+  );
+  if (!category) throw httpError(400, 'A categoria selecionada não existe.');
+}
 
 export async function createObject(body, userId, houseId, actor) {
   const object = buildObject(body, userId);
   if (houseId) { Object.assign(object, { houseId }); delete object.userId; }
   return withDatabaseTransaction(async (database, session) => {
     if (actor) await lockHouseActor(database, session, actor);
-    // Escrita comum à criação e eliminação da categoria: evita referências órfãs.
-    // referenceVersion é um contador técnico interno, não uma contagem de objetos.
-    const category = await database.collection('categories').findOneAndUpdate(
-      { _id: object.categoryId }, { $inc: { referenceVersion: 1 } },
-      { session, returnDocument: 'after', projection: { _id: 1 } }
-    );
-    if (!category) throw Object.assign(new Error('A categoria selecionada não existe.'), { status: 400 });
+    await lockCategory(database, session, object.categoryId);
     const result = await database.collection('objects').insertOne(object, { session });
     return toPublicObject({ ...object, _id: result.insertedId });
   });
 }
 
-export function parseObjectPagination(query = {}) {
-  if (Object.keys(query).some(key => !['page', 'pageSize', 'search', 'categoryId'].includes(key))) {
-    throw Object.assign(new Error('Parâmetros permitidos: page, pageSize, search e categoryId.'), { status: 400 });
-  }
-  function number(value, fallback, max) {
-    if (value === undefined) return fallback;
-    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) {
-      throw Object.assign(new Error('A paginação exige números inteiros positivos.'), { status: 400 });
-    }
-    const parsed = Number(value);
-    if (!Number.isSafeInteger(parsed) || parsed > max) {
-      throw Object.assign(new Error('Valor de paginação fora do limite permitido.'), { status: 400 });
-    }
-    return parsed;
-  }
-  return { page: number(query.page, 1, 1000000), pageSize: number(query.pageSize, 20, 100) };
-}
-
 // Constrói o filtro a partir de valores simples; não copia operadores enviados pelo cliente.
 export function parseObjectFilters(query = {}, userId) {
   const filter = userId ? { userId } : {};
-  if (query.search !== undefined) {
-    if (typeof query.search !== 'string') {
-      throw Object.assign(new Error('A pesquisa deve ser um texto único.'), { status: 400 });
-    }
-    const search = query.search.trim().replace(/\s+/gu, ' ');
-    if ([...search].length > 100) {
-      throw Object.assign(new Error('A pesquisa deve ter no máximo 100 caracteres.'), { status: 400 });
-    }
-    if (search) {
-      // Escapa os símbolos de expressões regulares para procurar texto literal.
-      const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.name = { $regex: escaped, $options: 'i' };
-    }
-  }
-  if (query.categoryId !== undefined) {
-    if (typeof query.categoryId !== 'string') {
-      throw Object.assign(new Error('Seleciona uma categoria válida.'), { status: 400 });
-    }
-    const categoryId = query.categoryId.trim();
-    // Valor vazio significa Todas as categorias no select.
-    if (categoryId) {
-      if (!/^[a-f0-9]{24}$/i.test(categoryId)) {
-        throw Object.assign(new Error('Seleciona uma categoria válida.'), { status: 400 });
-      }
-      filter.categoryId = new ObjectId(categoryId);
-    }
-  }
+  const name = parseSearch(query.search, 100);
+  if (name) filter.name = name;
+  // categoryId vazio significa "Todas as categorias".
+  const categoryId = typeof query.categoryId === 'string' ? query.categoryId.trim() : query.categoryId;
+  if (categoryId) filter.categoryId = parseId(categoryId, 'Seleciona uma categoria válida.');
   return filter;
 }
 
+// Junta a cada objeto o próximo cuidado por fazer, com uma só consulta para a página toda.
 async function objectsWithNextCare(objects, scope) {
   if (!objects.length) return [];
   const { status, dueOn } = buildTaskFilter(undefined, { status: 'pending' });
-  // Uma consulta para todos os objetos da página.
   const next = await getDatabase().collection('tasks').aggregate([
     { $match: { ...scope, status, dueOn, objectId: { $in: objects.map(object => object._id) } } },
     { $sort: { dueOn: 1, _id: 1 } },
@@ -89,7 +55,7 @@ async function objectsWithNextCare(objects, scope) {
 }
 
 export async function listObjects(scope, query = {}) {
-  const { page, pageSize } = parseObjectPagination(query);
+  const { page, pageSize } = parsePagination(query, ['search', 'categoryId']);
   const collection = getDatabase().collection('objects');
   const filter = { ...scope, ...parseObjectFilters(query) };
   const [objects, total] = await Promise.all([
@@ -100,73 +66,57 @@ export async function listObjects(scope, query = {}) {
 }
 
 export async function getObject(id, scope) {
+  // O scope limita a procura à casa da pessoa autenticada.
   const object = await getDatabase().collection('objects').findOne({ _id: parseObjectId(id), ...scope });
-  // A consulta já limita os resultados à casa autenticada.
-  if (!object) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
+  if (!object) throw notFound();
   const [result] = await objectsWithNextCare([object], scope);
   return result;
 }
 
 export async function updateObject(id, body, scope, actor) {
   const _id = parseObjectId(id);
+  checkFields(body, ['name', 'categoryId', 'acquiredOn', 'description'],
+    'Envia name, categoryId, acquiredOn e/ou description.', true);
   return withDatabaseTransaction(async (database, session) => {
     if (actor) await lockHouseActor(database, session, actor);
     const objects = database.collection('objects');
     const current = await objects.findOne({ _id, ...scope }, { session });
-    if (!current) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
-    // PATCH aceita os campos editáveis; um pedido vazio não altera datas.
-    if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).length ||
-        Object.keys(body).some(key => !['name', 'categoryId', 'acquiredOn', 'description'].includes(key))) {
-      throw Object.assign(new Error('Envia name, categoryId, acquiredOn e/ou description.'), { status: 400 });
-    }
+    if (!current) throw notFound();
+    // Junta os campos enviados aos atuais e valida o resultado com as regras da criação.
     const validated = buildObject({
-      name: Object.hasOwn(body, 'name') ? body.name : current.name,
-      categoryId: Object.hasOwn(body, 'categoryId') ? body.categoryId : current.categoryId.toString(),
-      acquiredOn: Object.hasOwn(body, 'acquiredOn') ? body.acquiredOn : current.acquiredOn,
-      description: Object.hasOwn(body, 'description') ? body.description : current.description
+      name: current.name, categoryId: current.categoryId.toString(),
+      acquiredOn: current.acquiredOn, description: current.description, ...body
     }, actor?._id ?? current.createdBy ?? current.userId);
     if (!validated.categoryId.equals(current.categoryId)) {
-      // Usa o mesmo protocolo da criação para coordenar com deleteCategory.
-      const category = await database.collection('categories').findOneAndUpdate(
-        { _id: validated.categoryId }, { $inc: { referenceVersion: 1 } },
-        { session, returnDocument: 'after', projection: { _id: 1 } }
-      );
-      if (!category) throw Object.assign(new Error('A categoria selecionada não existe.'), { status: 400 });
+      await lockCategory(database, session, validated.categoryId);
     }
+    const { name, description, categoryId, acquiredOn, updatedAt } = validated;
     const updated = await objects.findOneAndUpdate(
       { _id, ...scope },
-      { $set: { name: validated.name, description: validated.description, categoryId: validated.categoryId, acquiredOn: validated.acquiredOn, updatedAt: validated.updatedAt } },
+      { $set: { name, description, categoryId, acquiredOn, updatedAt } },
       { session, returnDocument: 'after' }
     );
-    if (!updated) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
+    if (!updated) throw notFound();
     return toPublicObject(updated);
   });
 }
 
+// Só se elimina um objeto sem cuidados. As dicas do objeto são apagadas na mesma transação.
 export async function deleteObject(id, scope, actor) {
   const _id = parseObjectId(id);
   const photoKey = await withDatabaseTransaction(async (database, session) => {
     if (actor) await lockHouseActor(database, session, actor);
-    // Escrita no objeto para coordenar com futuras criações de tarefas.
+    // Escreve no objeto, tal como a criação de cuidados e dicas, para não ficarem órfãos.
     const object = await database.collection('objects').findOneAndUpdate(
-      { _id, ...scope }, { $inc: { referenceVersion: 1 } },
-      { session, returnDocument: 'after', projection: { _id: 1, photoKey: 1 } }
+      { _id, ...scope }, { $inc: { referenceVersion: 1 } }, { session, projection: { photoKey: 1 } }
     );
-    if (!object) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
+    if (!object) throw notFound();
     const task = await database.collection('tasks').findOne({ objectId: _id }, { session, projection: { _id: 1 } });
-    if (task) {
-      throw Object.assign(new Error('O objeto tem tarefas associadas e não pode ser eliminado.'), { status: 409 });
-    }
+    if (task) throw httpError(409, 'O objeto tem tarefas associadas e não pode ser eliminado.');
     await database.collection('tips').deleteMany({ objectId: _id, ...scope }, { session });
     await database.collection('objects').deleteOne({ _id, ...scope }, { session });
     return object.photoKey;
   });
-  // Só remove a imagem depois da eliminação do objeto ser confirmada.
+  // Só apaga a imagem do disco depois de a eliminação ficar confirmada na BD.
   await removePhotoFile(photoKey);
 }
-
-
-
-
-
-

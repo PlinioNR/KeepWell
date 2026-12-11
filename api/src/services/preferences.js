@@ -1,31 +1,23 @@
 import { getDatabase } from '../database.js';
 import { toPublicUser } from '../models/user.js';
+import { checkFields, httpError } from '../validation.js';
 
 export async function updatePreferences(userId, body) {
-  const fields = ['theme', 'remindersEnabled'];
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      !Object.keys(body).length || Object.keys(body).some(key => !fields.includes(key))) {
-    throw Object.assign(new Error('Envia theme e/ou remindersEnabled.'), { status: 400 });
+  checkFields(body, ['theme', 'remindersEnabled'], 'Envia theme e/ou remindersEnabled.', true);
+  const { theme, remindersEnabled } = body;
+  if (theme !== undefined && !['system', 'light', 'dark'].includes(theme)) {
+    throw httpError(400, 'O tema deve ser system, light ou dark.');
   }
-
-  // Atualiza cada preferência separadamente para preservar alterações simultâneas.
+  if (remindersEnabled !== undefined && typeof remindersEnabled !== 'boolean') {
+    throw httpError(400, 'remindersEnabled deve ser true ou false.');
+  }
+  // Grava cada preferência no seu campo, para não apagar a outra se não for enviada.
   const changes = { updatedAt: new Date() };
-  if (Object.hasOwn(body, 'theme')) {
-    if (!['system', 'light', 'dark'].includes(body.theme)) {
-      throw Object.assign(new Error('O tema deve ser system, light ou dark.'), { status: 400 });
-    }
-    changes['preferences.theme'] = body.theme;
-  }
-  if (Object.hasOwn(body, 'remindersEnabled')) {
-    if (typeof body.remindersEnabled !== 'boolean') {
-      throw Object.assign(new Error('remindersEnabled deve ser true ou false.'), { status: 400 });
-    }
-    changes['preferences.remindersEnabled'] = body.remindersEnabled;
-  }
+  for (const key of Object.keys(body)) changes[`preferences.${key}`] = body[key];
 
   const user = await getDatabase().collection('users').findOneAndUpdate(
     { _id: userId }, { $set: changes }, { returnDocument: 'after' }
   );
-  if (!user) throw Object.assign(new Error('Conta não encontrada.'), { status: 404 });
+  if (!user) throw httpError(404, 'Conta não encontrada.');
   return toPublicUser(user);
 }

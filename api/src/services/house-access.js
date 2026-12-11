@@ -1,16 +1,16 @@
 import { ObjectId } from 'mongodb';
+import { httpError } from '../validation.js';
 
 // Os filtros são construídos a partir do utilizador autenticado.
 export function scopeFor(actor) {
   return actor.houseId ? { houseId: actor.houseId } : { userId: actor };
 }
 
-export function forbidden() {
-  return Object.assign(new Error('Não tens permissão para esta ação.'), { status: 403 });
-}
+export const forbidden = () => httpError(403, 'Não tens permissão para esta ação.');
 
-// Escreve na pessoa e na casa para coordenar mudanças de membros com outras escritas.
-// As transações concorrentes são repetidas pelo driver com o estado atualizado.
+// Confirma, dentro da transação, que a pessoa ainda pertence à casa e tem um dos papéis.
+// Também escreve na pessoa e na casa: se outra transação mudar os membros ao mesmo tempo,
+// o MongoDB deteta o conflito e o driver repete uma delas com o estado atualizado.
 export async function lockHouseActor(database, session, actor, roles = ['owner', 'manager', 'member']) {
   if (actor instanceof ObjectId) return actor;
   const current = await database.collection('users').findOneAndUpdate(
@@ -20,9 +20,8 @@ export async function lockHouseActor(database, session, actor, roles = ['owner',
   );
   if (!current || !roles.includes(current.houseRole)) throw forbidden();
   const house = await database.collection('houses').findOneAndUpdate(
-    { _id: current.houseId }, { $inc: { referenceVersion: 1 } },
-    { session, returnDocument: 'after' }
+    { _id: current.houseId }, { $inc: { referenceVersion: 1 } }, { session }
   );
-  if (!house) throw Object.assign(new Error('A casa já não existe. Inicia sessão novamente.'), { status: 409 });
+  if (!house) throw httpError(409, 'A casa já não existe. Inicia sessão novamente.');
   return current;
 }

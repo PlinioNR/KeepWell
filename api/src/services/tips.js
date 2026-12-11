@@ -1,74 +1,60 @@
 import { lockHouseActor } from './house-access.js';
-import { ObjectId } from 'mongodb';
 import { getDatabase, withDatabaseTransaction } from '../database.js';
 import { toPublicTip } from '../models/tip.js';
 import { parseObjectId } from '../models/object.js';
-import { parseCategorySearch } from './categories.js';
-import { parseTaskPagination } from './tasks.js';
+import { checkFields, cleanLine, cleanText, httpError, parseId, parsePagination, parseSearch } from '../validation.js';
 
-function parseTipId(id) {
-  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) {
-    throw Object.assign(new Error('Identificador de dica inválido.'), { status: 400 });
-  }
-  return new ObjectId(id);
-}
+const managers = ['owner', 'manager'];
+const notFound = () => httpError(404, 'Dica não encontrada.');
+const objectNotFound = () => httpError(404, 'Objeto não encontrado.');
+// Dicas antigas (por categoria) não têm objectId: este filtro deixa-as de fora.
+const hasObject = { objectId: { $type: 'objectId' } };
 
+const parseTipId = id => parseId(id, 'Identificador de dica inválido.');
+
+// Link opcional para um vídeo: vazio = sem vídeo. Só aceita http/https e sem utilizador/palavra-passe no link.
 function parseVideoUrl(value) {
-  if (value === undefined || value === null || value === '') return null;
-  if (typeof value === 'string') {
-    const url = value.trim();
-    if (!url) return null;
-    if (url.length <= 2048 && /^https?:\/\//i.test(url) && !/\s/u.test(url)) {
-      try {
-        const parsed = new URL(url);
-        if (parsed.hostname && !parsed.username && !parsed.password) return parsed.href;
-      } catch { /* A mensagem abaixo cobre URLs malformados. */ }
-    }
+  const url = typeof value === 'string' ? value.trim() : value;
+  if (url === undefined || url === null || url === '') return null;
+  if (typeof url === 'string' && url.length <= 2048 && /^https?:\/\/\S+$/i.test(url) && URL.canParse(url)) {
+    const parsed = new URL(url);
+    if (parsed.hostname && !parsed.username && !parsed.password) return parsed.href;
   }
-  throw Object.assign(new Error('O vídeo deve ter um link HTTP ou HTTPS válido, até 2048 caracteres.'), { status: 400 });
+  throw httpError(400, 'O vídeo deve ter um link HTTP ou HTTPS válido, até 2048 caracteres.');
 }
 
+// Valida os campos da dica. partial = true (editar) valida só os campos enviados.
 function tipFields(body, partial = false) {
-  const fields = ['title', 'text', 'objectId', 'videoUrl'];
-  if (!body || typeof body !== 'object' || Array.isArray(body) ||
-      !Object.keys(body).length || Object.keys(body).some(key => !fields.includes(key))) {
-    throw Object.assign(new Error('Envia title, text, objectId e/ou videoUrl.'), { status: 400 });
-  }
+  checkFields(body, ['title', 'text', 'objectId', 'videoUrl'], 'Envia title, text, objectId e/ou videoUrl.', true);
+  const has = key => !partial || Object.hasOwn(body, key);
   const changes = {};
-  for (const [key, minimum, maximum] of [['title', 2, 120], ['text', 1, 3000]]) {
-    if (partial && !Object.hasOwn(body, key)) continue;
-    const value = typeof body[key] === 'string' ? body[key].trim() : '';
-    const length = [...value].length;
-    if (length < minimum || length > maximum) {
-      throw Object.assign(new Error(`O campo ${key} deve ter entre ${minimum} e ${maximum} caracteres.`), { status: 400 });
-    }
-    changes[key] = value;
-  }
-  if (!partial || Object.hasOwn(body, 'objectId')) changes.objectId = parseObjectId(body.objectId);
-  if (!partial || Object.hasOwn(body, 'videoUrl')) changes.videoUrl = parseVideoUrl(body.videoUrl);
+  if (has('title')) changes.title = cleanLine(body.title, 2, 120, 'O campo title deve ter entre 2 e 120 caracteres.');
+  if (has('text')) changes.text = cleanText(body.text, 3000, 'O campo text deve ter entre 1 e 3000 caracteres.', 1);
+  if (has('objectId')) changes.objectId = parseObjectId(body.objectId);
+  if (has('videoUrl')) changes.videoUrl = parseVideoUrl(body.videoUrl);
   return changes;
 }
 
-async function confirmObject(database, session, objectId, houseId) {
-  // Coordena a criação/mudança da dica com a eliminação do objeto.
+// Confirma que o objeto é da casa, escrevendo nele (tal como deleteObject) para não ficarem dicas órfãs.
+async function lockObject(database, session, objectId, houseId) {
   const result = await database.collection('objects').updateOne(
     { _id: objectId, houseId }, { $inc: { referenceVersion: 1 } }, { session }
   );
-  if (!result.matchedCount) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
+  if (!result.matchedCount) throw objectNotFound();
 }
 
-export async function listTips({ objectId, search, ...pagination }, scope) {
-  const { page, pageSize } = parseTaskPagination(pagination);
-  const filter = { ...scope, objectId: { $type: 'objectId' } };
-  if (objectId !== undefined) {
-    filter.objectId = parseObjectId(objectId);
+export async function listTips(query, scope) {
+  const { page, pageSize } = parsePagination(query, ['objectId', 'search']);
+  const filter = { ...scope, ...hasObject };
+  if (query.objectId !== undefined) {
+    filter.objectId = parseObjectId(query.objectId);
     const object = await getDatabase().collection('objects').findOne(
       { _id: filter.objectId, ...scope }, { projection: { _id: 1 } }
     );
-    if (!object) throw Object.assign(new Error('Objeto não encontrado.'), { status: 404 });
+    if (!object) throw objectNotFound();
   }
-  const { name } = parseCategorySearch({ search });
-  if (name) filter.title = name;
+  const title = parseSearch(query.search, 60);
+  if (title) filter.title = title;
   const collection = getDatabase().collection('tips');
   const [tips, total] = await Promise.all([
     collection.find(filter).sort({ title: 1, _id: 1 }).skip((page - 1) * pageSize).limit(pageSize).toArray(),
@@ -78,18 +64,16 @@ export async function listTips({ objectId, search, ...pagination }, scope) {
 }
 
 export async function getTip(id, scope) {
-  const tip = await getDatabase().collection('tips').findOne({
-    _id: parseTipId(id), ...scope, objectId: { $type: 'objectId' }
-  });
-  if (!tip) throw Object.assign(new Error('Dica não encontrada.'), { status: 404 });
+  const tip = await getDatabase().collection('tips').findOne({ _id: parseTipId(id), ...scope, ...hasObject });
+  if (!tip) throw notFound();
   return toPublicTip(tip);
 }
 
 export async function createTip(body, actor) {
   const fields = tipFields(body);
   return withDatabaseTransaction(async (database, session) => {
-    await lockHouseActor(database, session, actor, ['owner', 'manager']);
-    await confirmObject(database, session, fields.objectId, actor.houseId);
+    await lockHouseActor(database, session, actor, managers);
+    await lockObject(database, session, fields.objectId, actor.houseId);
     const now = new Date();
     const tip = { ...fields, houseId: actor.houseId, createdAt: now, updatedAt: now };
     const { insertedId } = await database.collection('tips').insertOne(tip, { session });
@@ -101,11 +85,11 @@ export async function updateTip(id, body, actor) {
   const _id = parseTipId(id);
   const changes = tipFields(body, true);
   return withDatabaseTransaction(async (database, session) => {
-    await lockHouseActor(database, session, actor, ['owner', 'manager']);
-    const filter = { _id, houseId: actor.houseId, objectId: { $type: 'objectId' } };
+    await lockHouseActor(database, session, actor, managers);
+    const filter = { _id, houseId: actor.houseId, ...hasObject };
     const current = await database.collection('tips').findOne(filter, { session });
-    if (!current) throw Object.assign(new Error('Dica não encontrada.'), { status: 404 });
-    await confirmObject(database, session, changes.objectId ?? current.objectId, actor.houseId);
+    if (!current) throw notFound();
+    await lockObject(database, session, changes.objectId ?? current.objectId, actor.houseId);
     const tip = await database.collection('tips').findOneAndUpdate(
       filter, { $set: { ...changes, updatedAt: new Date() } }, { session, returnDocument: 'after' }
     );
@@ -115,10 +99,10 @@ export async function updateTip(id, body, actor) {
 
 export async function deleteTip(id, actor) {
   return withDatabaseTransaction(async (database, session) => {
-    await lockHouseActor(database, session, actor, ['owner', 'manager']);
-    const result = await database.collection('tips').deleteOne({
-      _id: parseTipId(id), houseId: actor.houseId, objectId: { $type: 'objectId' }
-    }, { session });
-    if (!result.deletedCount) throw Object.assign(new Error('Dica não encontrada.'), { status: 404 });
+    await lockHouseActor(database, session, actor, managers);
+    const result = await database.collection('tips').deleteOne(
+      { _id: parseTipId(id), houseId: actor.houseId, ...hasObject }, { session }
+    );
+    if (!result.deletedCount) throw notFound();
   });
 }
