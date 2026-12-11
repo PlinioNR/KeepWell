@@ -58,3 +58,15 @@ export async function withDatabaseTransaction(work) {
     { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }
   ));
 }
+
+// Usado pelo "npm run db:setup": cria a coleção com as regras de validação do MongoDB
+// ou, se já existir, atualiza as regras. Não apaga documentos. Devolve a coleção para criar os índices.
+export async function setupCollection(database, name, $jsonSchema) {
+  const options = { validator: { $jsonSchema }, validationLevel: 'strict', validationAction: 'error' };
+  if (await database.listCollections({ name }).hasNext()) {
+    await database.command({ collMod: name, ...options });
+  } else {
+    await database.createCollection(name, options);
+  }
+  return database.collection(name);
+}

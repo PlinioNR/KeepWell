@@ -1,35 +1,5 @@
+import { setupCollection } from '../database.js';
 import { cleanLine, httpError } from '../validation.js';
-
-// Regras da coleção users. O MongoDB valida também escritas feitas fora da API.
-export const userValidator = {
-  $jsonSchema: {
-    bsonType: 'object',
-    required: ['name', 'email', 'passwordHash', 'createdAt', 'updatedAt'],
-    additionalProperties: false,
-    dependencies: { houseId: ['houseRole'], houseRole: ['houseId'] },
-    properties: {
-      _id: { bsonType: 'objectId' },
-      name: { bsonType: 'string', minLength: 2, maxLength: 100, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
-      email: {
-        bsonType: 'string', maxLength: 254,
-        pattern: '^[^\\s@A-Z]+@[^\\s@A-Z]+\\.[^\\s@A-Z]+$'
-      },
-      passwordHash: { bsonType: 'string', minLength: 1 },
-      role: { enum: ['user', 'admin'] },
-      houseId: { bsonType: 'objectId' },
-      houseRole: { enum: ['owner', 'manager', 'member'] },
-      preferences: {
-        bsonType: 'object', additionalProperties: false,
-        properties: {
-          theme: { enum: ['system', 'light', 'dark'] },
-          remindersEnabled: { bsonType: 'bool' }
-        }
-      },
-      createdAt: { bsonType: 'date' },
-      updatedAt: { bsonType: 'date' }
-    }
-  }
-};
 
 export const normalizeUserName = name => cleanLine(name, 2, 100, 'O nome deve ter entre 2 e 100 caracteres.');
 
@@ -53,7 +23,7 @@ export function buildUser({ name, email, passwordHash } = {}) {
   };
 }
 
-// Lista explícita dos campos que podem sair da API: exclui sempre o hash.
+// Lista explícita dos campos que podem sair da API: nunca inclui o hash da palavra-passe.
 export function toPublicUser(user) {
   return {
     id: user._id.toString(), name: user.name, email: user.email,
@@ -66,29 +36,37 @@ export function toPublicUser(user) {
   };
 }
 
-// Comando de preparação, executado separadamente do servidor.
-// Repetir aplica as mesmas regras sem eliminar documentos ou coleções.
+// Regras da coleção no MongoDB (aplicadas pelo "npm run db:setup").
+// Repetir aplica as mesmas regras sem apagar documentos nem coleções.
 export async function setupUsers(database) {
-  const exists = await database.listCollections({ name: 'users' }).hasNext();
-  if (exists) {
-    await database.command({
-      collMod: 'users', validator: userValidator,
-      validationLevel: 'strict', validationAction: 'error'
-    });
-  } else {
-    await database.createCollection('users', {
-      validator: userValidator, validationLevel: 'strict', validationAction: 'error'
-    });
-  }
-  await database.collection('users').createIndex({ houseId: 1 }, { name: 'users_house' });
-  await database.collection('users').createIndex({ houseId: 1, houseRole: 1 }, {
+  const users = await setupCollection(database, 'users', {
+    bsonType: 'object', additionalProperties: false,
+    required: ['name', 'email', 'passwordHash', 'createdAt', 'updatedAt'],
+    // houseId e houseRole existem sempre os dois juntos.
+    dependencies: { houseId: ['houseRole'], houseRole: ['houseId'] },
+    properties: {
+      _id: { bsonType: 'objectId' },
+      name: { bsonType: 'string', minLength: 2, maxLength: 100, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
+      email: { bsonType: 'string', maxLength: 254, pattern: '^[^\\s@A-Z]+@[^\\s@A-Z]+\\.[^\\s@A-Z]+$' },
+      passwordHash: { bsonType: 'string', minLength: 1 },
+      role: { enum: ['user', 'admin'] },
+      houseId: { bsonType: 'objectId' },
+      houseRole: { enum: ['owner', 'manager', 'member'] },
+      preferences: {
+        bsonType: 'object', additionalProperties: false,
+        properties: { theme: { enum: ['system', 'light', 'dark'] }, remindersEnabled: { bsonType: 'bool' } }
+      },
+      createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
+    }
+  });
+  await users.createIndex({ houseId: 1 }, { name: 'users_house' });
+  // Cada casa tem no máximo um dono.
+  await users.createIndex({ houseId: 1, houseRole: 1 }, {
     unique: true, name: 'users_house_owner_unique',
     partialFilterExpression: { houseRole: 'owner', houseId: { $type: 'objectId' } }
   });
-  // A collation impede também duplicados que diferem apenas em maiúsculas.
-  // O índice é a garantia contra dois registos simultâneos com o mesmo email.
-  await database.collection('users').createIndex({ email: 1 }, {
-    unique: true, name: 'users_email_unique',
-    collation: { locale: 'en', strength: 2 }
+  // Email único sem distinguir maiúsculas: protege contra dois registos ao mesmo tempo com o mesmo email.
+  await users.createIndex({ email: 1 }, {
+    unique: true, name: 'users_email_unique', collation: { locale: 'en', strength: 2 }
   });
 }

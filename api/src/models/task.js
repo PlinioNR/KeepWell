@@ -1,3 +1,4 @@
+import { setupCollection } from '../database.js';
 import { checkFields, cleanLine, cleanText, httpError, parseDate, parseId } from '../validation.js';
 
 export const parseTaskId = id => parseId(id, 'Identificador de cuidado inválido.');
@@ -36,39 +37,34 @@ export function toPublicTask(task) {
   };
 }
 
+// Regras da coleção no MongoDB (aplicadas pelo "npm run db:setup").
+// userId só existe em cuidados antigos, anteriores às casas.
 export async function setupTasks(database) {
-  const validator = {
-    $jsonSchema: {
-      bsonType: 'object', additionalProperties: false,
-      anyOf: [{ required: ['userId'] }, { required: ['houseId'] }],
-      required: ['objectId', 'title', 'dueOn', 'status', 'completedAt', 'createdAt', 'updatedAt'],
-      properties: {
-        _id: { bsonType: 'objectId' }, objectId: { bsonType: 'objectId' }, userId: { bsonType: 'objectId' },
-        houseId: { bsonType: 'objectId' },
-        title: { bsonType: 'string', minLength: 2, maxLength: 120, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
-        dueOn: { bsonType: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
-        reminderEnabled: { bsonType: 'bool' },
-        repeatEveryDays: { bsonType: ['int', 'null'], minimum: 1, maximum: 365 },
-        description: { bsonType: 'string', maxLength: 1000 },
-        notes: { bsonType: 'string', maxLength: 1000 },
-        status: { enum: ['pending', 'completed'] }, completedAt: { bsonType: ['date', 'null'] },
-        createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
-      },
-      // Uma tarefa pendente não tem data de realização; uma concluída tem de a ter.
-      oneOf: [
-        { properties: { status: { enum: ['pending'] }, completedAt: { bsonType: 'null' } } },
-        { properties: { status: { enum: ['completed'] }, completedAt: { bsonType: 'date' } } }
-      ]
-    }
-  };
-  const exists = await database.listCollections({ name: 'tasks' }).hasNext();
-  if (exists) {
-    await database.command({ collMod: 'tasks', validator, validationLevel: 'strict', validationAction: 'error' });
-  } else {
-    await database.createCollection('tasks', { validator, validationLevel: 'strict', validationAction: 'error' });
-  }
-  await database.collection('tasks').createIndex({ houseId: 1, dueOn: 1, _id: 1 }, { name: 'tasks_house_date' });
-  await database.collection('tasks').createIndex({ userId: 1, dueOn: 1, _id: 1 }, { name: 'tasks_owner_date' });
-  await database.collection('tasks').createIndex({ objectId: 1 }, { name: 'tasks_object' });
-  await database.collection('tasks').createIndex({ userId: 1, objectId: 1, status: 1, completedAt: -1, _id: -1 }, { name: 'tasks_object_history' });
+  const tasks = await setupCollection(database, 'tasks', {
+    bsonType: 'object', additionalProperties: false,
+    anyOf: [{ required: ['userId'] }, { required: ['houseId'] }],
+    required: ['objectId', 'title', 'dueOn', 'status', 'completedAt', 'createdAt', 'updatedAt'],
+    properties: {
+      _id: { bsonType: 'objectId' }, objectId: { bsonType: 'objectId' },
+      userId: { bsonType: 'objectId' }, houseId: { bsonType: 'objectId' },
+      title: { bsonType: 'string', minLength: 2, maxLength: 120, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
+      dueOn: { bsonType: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+      reminderEnabled: { bsonType: 'bool' },
+      repeatEveryDays: { bsonType: ['int', 'null'], minimum: 1, maximum: 365 },
+      description: { bsonType: 'string', maxLength: 1000 },
+      notes: { bsonType: 'string', maxLength: 1000 },
+      status: { enum: ['pending', 'completed'] }, completedAt: { bsonType: ['date', 'null'] },
+      createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
+    },
+    // Um cuidado por fazer não tem data de realização; um concluído tem de a ter.
+    oneOf: [
+      { properties: { status: { enum: ['pending'] }, completedAt: { bsonType: 'null' } } },
+      { properties: { status: { enum: ['completed'] }, completedAt: { bsonType: 'date' } } }
+    ]
+  });
+  // Índices para as listas por data, os cuidados de um objeto e o histórico.
+  await tasks.createIndex({ houseId: 1, dueOn: 1, _id: 1 }, { name: 'tasks_house_date' });
+  await tasks.createIndex({ userId: 1, dueOn: 1, _id: 1 }, { name: 'tasks_owner_date' });
+  await tasks.createIndex({ objectId: 1 }, { name: 'tasks_object' });
+  await tasks.createIndex({ userId: 1, objectId: 1, status: 1, completedAt: -1, _id: -1 }, { name: 'tasks_object_history' });
 }

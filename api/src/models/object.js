@@ -1,3 +1,4 @@
+import { setupCollection } from '../database.js';
 import { checkFields, cleanLine, cleanText, parseDate, parseId } from '../validation.js';
 
 export const parseObjectId = id => parseId(id, 'Identificador de objeto inválido.');
@@ -33,32 +34,27 @@ export function toPublicObject(object) {
   };
 }
 
+// Regras da coleção no MongoDB (aplicadas pelo "npm run db:setup").
+// userId só existe em objetos antigos, anteriores às casas.
 export async function setupObjects(database) {
-  const validator = {
-    $jsonSchema: {
-      bsonType: 'object', additionalProperties: false,
-      anyOf: [{ required: ['userId'] }, { required: ['houseId'] }],
-      required: ['name', 'categoryId', 'createdAt', 'updatedAt'],
-      properties: {
-        _id: { bsonType: 'objectId' },
-        referenceVersion: { bsonType: ['int', 'long'], minimum: 0 },
-        name: { bsonType: 'string', minLength: 2, maxLength: 100, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
-        photoKey: { bsonType: ['string', 'null'], pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\.jpg$' },
-        description: { bsonType: 'string', maxLength: 1000 },
-        acquiredOn: { bsonType: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
-        houseId: { bsonType: 'objectId' }, createdBy: { bsonType: 'objectId' },
-        userId: { bsonType: 'objectId' }, categoryId: { bsonType: 'objectId' },
-        createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
-      }
+  const objects = await setupCollection(database, 'objects', {
+    bsonType: 'object', additionalProperties: false,
+    anyOf: [{ required: ['userId'] }, { required: ['houseId'] }],
+    required: ['name', 'categoryId', 'createdAt', 'updatedAt'],
+    properties: {
+      _id: { bsonType: 'objectId' },
+      referenceVersion: { bsonType: ['int', 'long'], minimum: 0 },
+      name: { bsonType: 'string', minLength: 2, maxLength: 100, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
+      photoKey: { bsonType: ['string', 'null'], pattern: '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\\.jpg$' },
+      description: { bsonType: 'string', maxLength: 1000 },
+      acquiredOn: { bsonType: ['string', 'null'], pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
+      houseId: { bsonType: 'objectId' }, createdBy: { bsonType: 'objectId' },
+      userId: { bsonType: 'objectId' }, categoryId: { bsonType: 'objectId' },
+      createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
     }
-  };
-  const exists = await database.listCollections({ name: 'objects' }).hasNext();
-  if (exists) {
-    await database.command({ collMod: 'objects', validator, validationLevel: 'strict', validationAction: 'error' });
-  } else {
-    await database.createCollection('objects', { validator, validationLevel: 'strict', validationAction: 'error' });
-  }
-  await database.collection('objects').createIndex({ houseId: 1, createdAt: -1, _id: -1 }, { name: 'objects_house_date' });
-  await database.collection('objects').createIndex({ userId: 1, createdAt: -1, _id: -1 }, { name: 'objects_owner_date' });
-  await database.collection('objects').createIndex({ categoryId: 1 }, { name: 'objects_category' });
+  });
+  // Índices para as listas (mais recentes primeiro) e para procurar objetos de uma categoria.
+  await objects.createIndex({ houseId: 1, createdAt: -1, _id: -1 }, { name: 'objects_house_date' });
+  await objects.createIndex({ userId: 1, createdAt: -1, _id: -1 }, { name: 'objects_owner_date' });
+  await objects.createIndex({ categoryId: 1 }, { name: 'objects_category' });
 }

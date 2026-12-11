@@ -1,3 +1,4 @@
+import { setupCollection } from '../database.js';
 import { cleanLine, cleanText, httpError } from '../validation.js';
 
 // Catálogo de ícones: o Flutter associa cada chave ao respetivo ícone Lucide.
@@ -24,31 +25,22 @@ export function toPublicCategory(category) {
   };
 }
 
+// Regras da coleção no MongoDB (aplicadas pelo "npm run db:setup").
 export async function setupCategories(database) {
-  const validator = {
-    $jsonSchema: {
-      bsonType: 'object', additionalProperties: false,
-      required: ['name', 'createdAt', 'updatedAt'],
-      properties: {
-        _id: { bsonType: 'objectId' },
-        referenceVersion: { bsonType: ['int', 'long'], minimum: 0 },
-        icon: { enum: categoryIcons },
-        description: { bsonType: 'string', maxLength: 500 },
-        name: { bsonType: 'string', minLength: 2, maxLength: 60, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
-        createdAt: { bsonType: 'date' },
-        updatedAt: { bsonType: 'date' }
-      }
+  const categories = await setupCollection(database, 'categories', {
+    bsonType: 'object', additionalProperties: false,
+    required: ['name', 'createdAt', 'updatedAt'],
+    properties: {
+      _id: { bsonType: 'objectId' },
+      referenceVersion: { bsonType: ['int', 'long'], minimum: 0 },
+      icon: { enum: categoryIcons },
+      description: { bsonType: 'string', maxLength: 500 },
+      name: { bsonType: 'string', minLength: 2, maxLength: 60, pattern: '^\\S(?:[\\s\\S]*\\S)$' },
+      createdAt: { bsonType: 'date' }, updatedAt: { bsonType: 'date' }
     }
-  };
-  const exists = await database.listCollections({ name: 'categories' }).hasNext();
-  if (exists) {
-    await database.command({ collMod: 'categories', validator, validationLevel: 'strict', validationAction: 'error' });
-  } else {
-    await database.createCollection('categories', { validator, validationLevel: 'strict', validationAction: 'error' });
-  }
-  // Distingue acentos, mas não distingue maiúsculas de minúsculas.
-  await database.collection('categories').createIndex({ name: 1 }, {
-    name: 'categories_name_unique', unique: true,
-    collation: { locale: 'pt', strength: 2 }
+  });
+  // Nome único sem distinguir maiúsculas de minúsculas (mas distingue acentos).
+  await categories.createIndex({ name: 1 }, {
+    name: 'categories_name_unique', unique: true, collation: { locale: 'pt', strength: 2 }
   });
 }
