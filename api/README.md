@@ -226,42 +226,19 @@ GET /health/storage exige sessão de dono e testa o armazenamento de fotos.
 | 415 | Tipo de conteúdo ou imagem inválidos. |
 | 429 | Limite de pedidos atingido. |
 | 502 | Chamada ou resposta do Gemini falhou. |
-| 503 | Configuração do Gemini em falta ou conta à espera de migração. |
+| 503 | Configuração do Gemini em falta ou conta sem casa. |
 | 504 | Tempo limite do Gemini. |
 
 As respostas de erro usam o campo error. Os detalhes internos e os segredos
 ficam fora da resposta ao cliente. Para recursos existentes da própria casa,
 a tentativa de escrita de um membro pode devolver 403 antes de validar o corpo.
 
-## Migração da base existente
+## Migração para casas
 
-A execução na base partilhada deve ser combinada com a equipa. Com a API
-parada, guarda uma cópia de segurança e confirma no .env qual é a base alvo.
-
-```powershell
-npm.cmd run db:setup
-npm.cmd run migrate:house-memberships
-npm.cmd run migrate:house-memberships -- --apply
-npm.cmd run migrate:house-data
-npm.cmd run migrate:house-data -- --apply
-npm.cmd run dev
-```
-
-Os comandos sem --apply só consultam contagens. A primeira migração cria
-a casa de cada conta antiga. A segunda associa objetos, cuidados e dicas,
-preserva os IDs dos objetos e cuidados, as fotografias e as datas e remove os
-campos antigos role, userId e createdBy. As dicas antigas sem objeto são
-apagadas, conforme a decisão de 18/11. O comando sem --apply mostra quantas
-serão eliminadas. O seed cria novas dicas nos objetos de demonstração. As contas de demonstração Bruno
-e gestor ficam nessa casa com os papéis member e manager. A conta antiga
-admin@keepwell.test passa a gestor@keepwell.test. Se já existirem as duas
-contas, o script pede a resolução dessa duplicação.
-
-Os scripts podem ser repetidos depois de uma interrupção. Há transações por
-conta para os objetos e cuidados, e por pessoa na junção da demonstração.
-Uma execução parcial exige repetir a migração completa antes de arrancar
-a API. Os validadores aceitam os campos antigos durante esta transição.
-Uma conta sem casa recebe 503 nas rotas que dependem da casa.
+A migração das contas antigas para casas foi aplicada na base partilhada a
+19/11/2026 e os scripts de migração foram retirados. Ficam no histórico do Git
+(commit anterior à sua remoção). Uma conta sem casa recebe 503 nas rotas que
+dependem da casa.
 
 seed:demo cria dados apenas quando faltam e preserva a palavra-passe de uma
 conta existente. Para contas novas, a palavra-passe de demonstração é demo1234.
@@ -272,19 +249,16 @@ Pode ser repetido para completar os exemplos.
 ```powershell
 npm.cmd test
 npm.cmd run test:houses
-npm.cmd run test:migration
 npm.cmd run test:backend
 ```
 
-test:houses e test:migration criam bases aleatórias e descartáveis no Atlas,
-usando apenas a ligação configurada no ambiente. Os testes apagam as bases
-temporárias no fim. test:houses também usa uma pasta temporária de imagens.
+test:houses cria uma base aleatória e descartável no Atlas,
+usando apenas a ligação configurada no ambiente. O teste apaga a base
+temporária no fim. test:houses também usa uma pasta temporária de imagens.
 
 O teste de casas verifica papéis, convite expirado, renovação, isolamento
 entre casas, fotos, cuidados, histórico, dicas, notificações e concorrência.
-O teste de migração verifica os IDs e observações existentes, os papéis de
-demonstração e a repetição de migração e seed sem duplicados. test:backend
-agrupa os testes locais e estes dois testes isolados.
+test:backend agrupa os testes locais e este teste isolado.
 
 As verificações test:integration, test:auth, test:objects, test:photos e
 test:tasks continuam disponíveis para uma base de desenvolvimento preparada.

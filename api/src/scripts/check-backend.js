@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 
 const suites = [
-  'test', 'test:houses', 'test:migration'
+  'test', 'test:houses'
 ];
 const npm = process.env.npm_execpath;
 if (!npm) {
