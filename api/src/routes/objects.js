@@ -1,76 +1,58 @@
+import { Router } from 'express';
+import { noStore, requireJson, requireMultipart, limitRequests } from '../middleware/common.js';
+import { requireAuth } from '../middleware/require-auth.js';
+import { requireHouse } from '../middleware/require-house.js';
+import { receivePhoto, limitPhotoConcurrency } from '../middleware/receive-photo.js';
+import { createObject, listObjects, getObject, updateObject, deleteObject } from '../services/objects.js';
+import { requirePhotoUploadAccess, saveObjectPhoto, getObjectPhoto, deleteObjectPhoto } from '../services/object-photos.js';
 import { analyzeObjectPhoto } from '../services/object-photo-analysis.js';
 import { listObjectHistory } from '../services/tasks.js';
-import { Router } from 'express';
-import { rateLimit } from 'express-rate-limit';
-import { requirePhotoUploadAccess, saveObjectPhoto, getObjectPhoto, deleteObjectPhoto } from '../services/object-photos.js';
-import { receivePhoto, limitPhotoConcurrency } from '../middleware/receive-photo.js';
-import { requireHouse } from '../middleware/require-house.js';
-import { requireAuth } from '../middleware/require-auth.js';
-import { createObject, listObjects, getObject, updateObject, deleteObject } from '../services/objects.js';
 
+// Rotas dos objetos, das fotografias e do histórico. Todos os membros da casa podem gerir objetos.
 const router = Router();
-router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-router.use(requireAuth, requireHouse);
+router.use(noStore, requireAuth, requireHouse);
+// Filtro que limita todas as consultas aos objetos da casa da pessoa autenticada.
 router.use((req, _res, next) => {
   req.objectScope = { houseId: req.auth.user.houseId };
   next();
 });
 
-router.post('/', async (req, res) => {
-  if (!req.is('application/json')) return res.status(415).json({ error: 'Usa Content-Type: application/json.' });
-  const object = await createObject(req.body, req.auth.user._id, req.auth.user.houseId, req.auth.user);
+const tryAgain = 'Tenta novamente dentro de 15 minutos.';
+const photoLimit = limitRequests(30, `Demasiados envios de fotografias. ${tryAgain}`);
+const analysisLimit = limitRequests(10, `Demasiados pedidos de análise. ${tryAgain}`, true);
+
+router.post('/', requireJson, async (req, res) => {
+  const { user } = req.auth;
+  const object = await createObject(req.body, user._id, user.houseId, user);
   res.location(`/objects/${object.id}`).status(201).json({ object });
 });
-router.get('/', async (req, res) => {
-  res.status(200).json(await listObjects(req.objectScope, req.query));
-});
-router.get('/:id', async (req, res) => {
-  res.status(200).json({ object: await getObject(req.params.id, req.objectScope) });
-});
-router.patch('/:id', async (req, res) => {
-  if (!req.is('application/json')) return res.status(415).json({ error: 'Usa Content-Type: application/json.' });
-  const object = await updateObject(req.params.id, req.body, req.objectScope, req.auth.user);
-  res.status(200).json({ object });
+router.get('/', async (req, res) => res.json(await listObjects(req.objectScope, req.query)));
+router.get('/:id', async (req, res) => res.json({ object: await getObject(req.params.id, req.objectScope) }));
+router.patch('/:id', requireJson, async (req, res) => {
+  res.json({ object: await updateObject(req.params.id, req.body, req.objectScope, req.auth.user) });
 });
 router.delete('/:id', async (req, res) => {
   await deleteObject(req.params.id, req.objectScope, req.auth.user);
   res.status(204).end();
 });
-const photoRateLimit = rateLimit({
-  windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false,
-  message: { error: 'Demasiados envios de fotografias. Tenta novamente dentro de 15 minutos.' }
-});
-const photoAnalysisRateLimit = rateLimit({
-  windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false,
-  keyGenerator: req => req.auth.user._id.toString(),
-  message: { error: 'Demasiados pedidos de análise. Tenta novamente dentro de 15 minutos.' }
-});
-router.post('/photo-analysis', photoAnalysisRateLimit, limitPhotoConcurrency, (req, res, next) => {
-  if (!req.is('multipart/form-data')) return res.status(415).json({ error: 'Envia a fotografia como multipart/form-data.' });
-  next();
-}, receivePhoto, async (req, res) => {
+
+// Sugestão de nome, categoria e cuidados a partir da fotografia (Gemini).
+router.post('/photo-analysis', analysisLimit, limitPhotoConcurrency, requireMultipart, receivePhoto, async (req, res) => {
   res.json(await analyzeObjectPhoto(req.file?.buffer));
 });
-router.put('/:id/photo', photoRateLimit, requirePhotoUploadAccess, limitPhotoConcurrency, (req, res, next) => {
-  if (!req.is('multipart/form-data')) return res.status(415).json({ error: 'Envia a fotografia como multipart/form-data.' });
-  next();
-}, receivePhoto, async (req, res) => {
-  const object = await saveObjectPhoto(req.params.id, req.file?.buffer, req.auth.user);
-  res.status(200).json({ object });
+router.put('/:id/photo', photoLimit, requirePhotoUploadAccess, limitPhotoConcurrency, requireMultipart, receivePhoto, async (req, res) => {
+  res.json({ object: await saveObjectPhoto(req.params.id, req.file?.buffer, req.auth.user) });
 });
 router.get('/:id/photo', async (req, res) => {
   const image = await getObjectPhoto(req.params.id, req.objectScope);
+  // Impede o browser de tentar adivinhar outro tipo de ficheiro.
   res.set('X-Content-Type-Options', 'nosniff');
-  res.type('image/jpeg').status(200).send(image);
+  res.type('image/jpeg').send(image);
 });
 router.delete('/:id/photo', async (req, res) => {
   await deleteObjectPhoto(req.params.id, req.objectScope, req.auth.user);
   res.status(204).end();
 });
-router.get('/:id/history', async (req, res) => {
-  res.status(200).json(await listObjectHistory(req.params.id, req.objectScope, req.query));
-});
+router.get('/:id/history', async (req, res) => res.json(await listObjectHistory(req.params.id, req.objectScope, req.query)));
+
 export default router;
-
-
-

@@ -1,27 +1,25 @@
 import { Router } from 'express';
+import { noStore, requireJson } from '../middleware/common.js';
 import { requireAuth } from '../middleware/require-auth.js';
 import { requireHouse, requireHouseRole } from '../middleware/require-house.js';
 import { listTips, getTip, createTip, updateTip, deleteTip } from '../services/tips.js';
 
+// Rotas das dicas de cada objeto. Todos veem; só dono e gestor criam, editam e eliminam.
 const router = Router();
-router.use((_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
-router.use(requireAuth, requireHouse);
+router.use(noStore, requireAuth, requireHouse);
+const managers = requireHouseRole('owner', 'manager');
+const houseScope = req => ({ houseId: req.auth.user.houseId });
 
-function requireJson(req, res, next) {
-  if (!req.is('application/json')) return res.status(415).json({ error: 'Usa Content-Type: application/json.' });
-  next();
-}
-
-router.get('/', async (req, res) => res.json(await listTips(req.query, { houseId: req.auth.user.houseId })));
-router.get('/:id', async (req, res) => res.json({ tip: await getTip(req.params.id, { houseId: req.auth.user.houseId }) }));
-router.post('/', requireHouseRole('owner', 'manager'), requireJson, async (req, res) => {
+router.get('/', async (req, res) => res.json(await listTips(req.query, houseScope(req))));
+router.get('/:id', async (req, res) => res.json({ tip: await getTip(req.params.id, houseScope(req)) }));
+router.post('/', managers, requireJson, async (req, res) => {
   const tip = await createTip(req.body, req.auth.user);
   res.location(`/tips/${tip.id}`).status(201).json({ tip });
 });
-router.patch('/:id', requireHouseRole('owner', 'manager'), requireJson, async (req, res) => {
+router.patch('/:id', managers, requireJson, async (req, res) => {
   res.json({ tip: await updateTip(req.params.id, req.body, req.auth.user) });
 });
-router.delete('/:id', requireHouseRole('owner', 'manager'), async (req, res) => {
+router.delete('/:id', managers, async (req, res) => {
   await deleteTip(req.params.id, req.auth.user);
   res.status(204).end();
 });
