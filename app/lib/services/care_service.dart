@@ -35,6 +35,20 @@ class CareService {
     });
   }
 
+  /// Altera o título e a data de um cuidado por fazer: PATCH /tasks/:id.
+  ///
+  /// A API não deixa mudar o objeto nem alterar cuidados já concluídos.
+  Future<void> updateCare({
+    required String id,
+    required String title,
+    required String dueOn,
+  }) {
+    return _api.patch('/tasks/$id', {'title': title, 'dueOn': dueOn});
+  }
+
+  /// Elimina um cuidado por fazer: DELETE /tasks/:id.
+  Future<void> deleteCare(String id) => _api.delete('/tasks/$id');
+
   /// Marca um cuidado como concluído: POST /tasks/:id/complete.
   ///
   /// A API guarda a data de realização e, se o cuidado se repetir,

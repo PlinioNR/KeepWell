@@ -273,6 +273,30 @@ void main() {
     expect(find.text('Escolha a data.'), findsOneWidget);
   });
 
+  testWidgets('Editar cuidado: campos preenchidos e caixote', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light,
+        home: const AddCareScreen(
+          care: Care(
+            id: 't1',
+            objectId: 'o1',
+            objectName: 'Bicicleta urbana',
+            title: 'Lubrificar a corrente',
+            dueOn: '2026-12-20',
+            isDone: false,
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Editar cuidado'), findsOneWidget);
+    expect(find.text('Bicicleta urbana'), findsOneWidget);
+    expect(find.text('Lubrificar a corrente'), findsOneWidget);
+    expect(find.text('20/12/2026'), findsOneWidget);
+    expect(find.byTooltip('Eliminar cuidado'), findsOneWidget);
+  });
+
   testWidgets('CareCard mostra título, objeto, data e estado', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

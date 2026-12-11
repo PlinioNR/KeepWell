@@ -140,18 +140,23 @@ class _CareScreenState extends State<CareScreen> {
         );
         return;
       }
-      final message = await Navigator.push<String>(
-        context,
-        MaterialPageRoute(
-          builder: (context) => AddCareScreen(objects: objects),
-        ),
-      );
-      if (message == null) return;
-      messenger.showSnackBar(SnackBar(content: Text(message)));
-      _loadCares();
+      _openForm(AddCareScreen(objects: objects));
     } on ApiException catch (error) {
       messenger.showSnackBar(SnackBar(content: Text(error.message)));
     }
+  }
+
+  /// Abre o formulário (novo ou editar); se guardar ou eliminar,
+  /// mostra a mensagem que ele devolve e recarrega a lista.
+  Future<void> _openForm(AddCareScreen screen) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final message = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (context) => screen),
+    );
+    if (message == null) return;
+    messenger.showSnackBar(SnackBar(content: Text(message)));
+    _loadCares();
   }
 
   /// Dono e gestor gerem os cuidados; o membro só os vê.
@@ -264,6 +269,13 @@ class _CareScreenState extends State<CareScreen> {
                       // null = o membro não pode concluir (o círculo fica desativado).
                       onComplete: _canManage
                           ? () => _complete(visibleCares[index])
+                          : null,
+                      // Tocar abre o Editar cuidado, só a quem gere e só
+                      // nos por fazer (a API não deixa mudar concluídos).
+                      onTap: _canManage && !visibleCares[index].isDone
+                          ? () => _openForm(
+                              AddCareScreen(care: visibleCares[index]),
+                            )
                           : null,
                     ),
                   ),

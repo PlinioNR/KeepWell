@@ -112,4 +112,31 @@ void main() {
     expect(sentRequest.method, 'POST');
     expect(sentRequest.url.path, '/tasks/t1/complete');
   });
+
+  test('updateCare e deleteCare: PATCH e DELETE /tasks/:id', () async {
+    final sentRequests = <http.Request>[];
+    final service = CareService(
+      api: ApiClient(
+        client: MockClient((request) async {
+          sentRequests.add(request);
+          // PATCH devolve o cuidado; DELETE devolve 204 sem corpo.
+          return request.method == 'DELETE'
+              ? http.Response('', 204)
+              : http.Response(jsonEncode({'task': {}}), 200);
+        }),
+      ),
+    );
+
+    await service.updateCare(id: 't1', title: 'Limpar', dueOn: '2026-12-20');
+    await service.deleteCare('t1');
+
+    expect(sentRequests[0].method, 'PATCH');
+    expect(sentRequests[0].url.path, '/tasks/t1');
+    expect(jsonDecode(sentRequests[0].body), {
+      'title': 'Limpar',
+      'dueOn': '2026-12-20',
+    });
+    expect(sentRequests[1].method, 'DELETE');
+    expect(sentRequests[1].url.path, '/tasks/t1');
+  });
 }
