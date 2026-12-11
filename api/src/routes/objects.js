@@ -11,28 +11,22 @@ import { listObjectHistory } from '../services/tasks.js';
 // Rotas dos objetos, das fotografias e do histórico. Todos os membros da casa podem gerir objetos.
 const router = Router();
 router.use(noStore, requireAuth, requireHouse);
-// Filtro que limita todas as consultas aos objetos da casa da pessoa autenticada.
-router.use((req, _res, next) => {
-  req.objectScope = { houseId: req.auth.user.houseId };
-  next();
-});
 
 const tryAgain = 'Tenta novamente dentro de 15 minutos.';
 const photoLimit = limitRequests(30, `Demasiados envios de fotografias. ${tryAgain}`);
 const analysisLimit = limitRequests(10, `Demasiados pedidos de análise. ${tryAgain}`, true);
 
 router.post('/', requireJson, async (req, res) => {
-  const { user } = req.auth;
-  const object = await createObject(req.body, user._id, user.houseId, user);
+  const object = await createObject(req.body, req.auth.user);
   res.location(`/objects/${object.id}`).status(201).json({ object });
 });
-router.get('/', async (req, res) => res.json(await listObjects(req.objectScope, req.query)));
-router.get('/:id', async (req, res) => res.json({ object: await getObject(req.params.id, req.objectScope) }));
+router.get('/', async (req, res) => res.json(await listObjects(req.auth.user, req.query)));
+router.get('/:id', async (req, res) => res.json({ object: await getObject(req.params.id, req.auth.user) }));
 router.patch('/:id', requireJson, async (req, res) => {
-  res.json({ object: await updateObject(req.params.id, req.body, req.objectScope, req.auth.user) });
+  res.json({ object: await updateObject(req.params.id, req.body, req.auth.user) });
 });
 router.delete('/:id', async (req, res) => {
-  await deleteObject(req.params.id, req.objectScope, req.auth.user);
+  await deleteObject(req.params.id, req.auth.user);
   res.status(204).end();
 });
 
@@ -44,15 +38,15 @@ router.put('/:id/photo', photoLimit, requirePhotoUploadAccess, limitPhotoConcurr
   res.json({ object: await saveObjectPhoto(req.params.id, req.file?.buffer, req.auth.user) });
 });
 router.get('/:id/photo', async (req, res) => {
-  const image = await getObjectPhoto(req.params.id, req.objectScope);
+  const image = await getObjectPhoto(req.params.id, req.auth.user);
   // Impede o browser de tentar adivinhar outro tipo de ficheiro.
   res.set('X-Content-Type-Options', 'nosniff');
   res.type('image/jpeg').send(image);
 });
 router.delete('/:id/photo', async (req, res) => {
-  await deleteObjectPhoto(req.params.id, req.objectScope, req.auth.user);
+  await deleteObjectPhoto(req.params.id, req.auth.user);
   res.status(204).end();
 });
-router.get('/:id/history', async (req, res) => res.json(await listObjectHistory(req.params.id, req.objectScope, req.query)));
+router.get('/:id/history', async (req, res) => res.json(await listObjectHistory(req.params.id, req.auth.user, req.query)));
 
 export default router;

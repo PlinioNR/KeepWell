@@ -9,15 +9,15 @@ export function validateAcquiredOn(value) {
   return parseDate(value, 'A data de aquisição deve ser uma data válida AAAA-MM-DD, ou null.');
 }
 
-// Valida o pedido e devolve o documento a guardar. O dono vem da sessão, nunca do pedido.
-export function buildObject(body, userId) {
+// Valida o pedido e devolve o documento a guardar. A casa vem da sessão, nunca do pedido.
+export function buildObject(body, houseId) {
   checkFields(body, ['name', 'categoryId', 'acquiredOn', 'description'],
     'Envia apenas name, categoryId, acquiredOn e description.');
   const now = new Date();
   return {
     name: cleanLine(body.name, 2, 100, 'O nome do objeto deve ter entre 2 e 100 caracteres.'),
     description: cleanText(body.description, 1000, 'A descrição deve ser texto com até 1000 caracteres.'),
-    userId,
+    houseId,
     categoryId: parseId(body.categoryId, 'Seleciona uma categoria válida.'),
     acquiredOn: validateAcquiredOn(body.acquiredOn),
     createdAt: now, updatedAt: now

@@ -8,10 +8,9 @@ import { listTips, getTip, createTip, updateTip, deleteTip } from '../services/t
 const router = Router();
 router.use(noStore, requireAuth, requireHouse);
 const managers = requireHouseRole('owner', 'manager');
-const houseScope = req => ({ houseId: req.auth.user.houseId });
 
-router.get('/', async (req, res) => res.json(await listTips(req.query, houseScope(req))));
-router.get('/:id', async (req, res) => res.json({ tip: await getTip(req.params.id, houseScope(req)) }));
+router.get('/', async (req, res) => res.json(await listTips(req.query, req.auth.user)));
+router.get('/:id', async (req, res) => res.json({ tip: await getTip(req.params.id, req.auth.user) }));
 router.post('/', managers, requireJson, async (req, res) => {
   const tip = await createTip(req.body, req.auth.user);
   res.location(`/tips/${tip.id}`).status(201).json({ tip });

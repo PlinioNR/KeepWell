@@ -9,7 +9,7 @@ const notFound = () => httpError(404, 'Objeto não encontrado.');
 // Middleware: confirma que o objeto existe antes de receber o ficheiro (evita ler uploads inúteis).
 export async function requirePhotoUploadAccess(req, res, next) {
   const object = await getDatabase().collection('objects').findOne(
-    { _id: parseObjectId(req.params.id), ...req.objectScope }, { projection: { _id: 1 } }
+    { _id: parseObjectId(req.params.id), houseId: req.auth.user.houseId }, { projection: { _id: 1 } }
   );
   if (!object) return res.status(404).json({ error: 'Objeto não encontrado.' });
   next();
@@ -43,18 +43,18 @@ export async function saveObjectPhoto(id, buffer, actor) {
   return toPublicObject({ ...previous, photoKey: key, updatedAt });
 }
 
-export async function getObjectPhoto(id, scope) {
-  const object = await getDatabase().collection('objects').findOne({ _id: parseObjectId(id), ...scope });
+export async function getObjectPhoto(id, actor) {
+  const object = await getDatabase().collection('objects').findOne({ _id: parseObjectId(id), houseId: actor.houseId });
   if (!object) throw notFound();
   if (!object.photoKey) throw httpError(404, 'Fotografia não encontrada.');
   return readPhotoFile(object.photoKey);
 }
 
-export async function deleteObjectPhoto(id, scope, actor) {
+export async function deleteObjectPhoto(id, actor) {
   const object = await withDatabaseTransaction(async (database, session) => {
     await lockHouseActor(database, session, actor);
     return database.collection('objects').findOneAndUpdate(
-      { _id: parseObjectId(id), ...scope }, { $set: { photoKey: null, updatedAt: new Date() } }, { session }
+      { _id: parseObjectId(id), houseId: actor.houseId }, { $set: { photoKey: null, updatedAt: new Date() } }, { session }
     );
   });
   if (!object) throw notFound();

@@ -46,7 +46,6 @@ try {
   const database = await connectDatabase();
 
   // As contas de demonstração partilham a casa da Ana.
-  const userIds = {};
   const actors = {};
   for (const { name, email } of users) {
     let user = await database.collection('users').findOne({ email });
@@ -56,7 +55,6 @@ try {
     }
     if (!user.houseId) throw new Error('Migra as contas existentes antes de executar o seed.');
     actors[email] = user;
-    userIds[email] = user._id;
   }
   const ana = actors['ana@keepwell.test'];
   for (const { email, houseRole } of users.slice(1)) {
@@ -89,7 +87,7 @@ try {
         houseId: ana.houseId, name, categoryId: new ObjectId(categoryId)
       });
       const id = existing?._id.toString() ??
-        (await createObject({ name, categoryId, acquiredOn }, userIds[email], ana.houseId, actors[email])).id;
+        (await createObject({ name, categoryId, acquiredOn }, actors[email])).id;
       objectIds.set(email + ':' + name, id);
     }
   }
@@ -109,7 +107,6 @@ try {
     ['bruno@keepwell.test', 'Trotinete elétrica', 'Verificar os travões', 5, {}]
   ];
   for (const [email, name, title, days, options, notes] of examples) {
-    const userId = userIds[email];
     const objectId = objectIds.get(email + ':' + name);
     const existing = await database.collection('tasks').findOne({
       houseId: ana.houseId, objectId: new ObjectId(objectId), title

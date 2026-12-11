@@ -43,13 +43,14 @@ async function lockObject(database, session, objectId, houseId) {
   if (!result.matchedCount) throw objectNotFound();
 }
 
-export async function listTips(query, scope) {
+// Todas as funções recebem a pessoa autenticada (actor) e só veem as dicas da casa dela.
+export async function listTips(query, actor) {
   const { page, pageSize } = parsePagination(query, ['objectId', 'search']);
-  const filter = { ...scope, ...hasObject };
+  const filter = { houseId: actor.houseId, ...hasObject };
   if (query.objectId !== undefined) {
     filter.objectId = parseObjectId(query.objectId);
     const object = await getDatabase().collection('objects').findOne(
-      { _id: filter.objectId, ...scope }, { projection: { _id: 1 } }
+      { _id: filter.objectId, houseId: actor.houseId }, { projection: { _id: 1 } }
     );
     if (!object) throw objectNotFound();
   }
@@ -63,8 +64,8 @@ export async function listTips(query, scope) {
   return { tips: tips.map(toPublicTip), page, pageSize, total };
 }
 
-export async function getTip(id, scope) {
-  const tip = await getDatabase().collection('tips').findOne({ _id: parseTipId(id), ...scope, ...hasObject });
+export async function getTip(id, actor) {
+  const tip = await getDatabase().collection('tips').findOne({ _id: parseTipId(id), houseId: actor.houseId, ...hasObject });
   if (!tip) throw notFound();
   return toPublicTip(tip);
 }

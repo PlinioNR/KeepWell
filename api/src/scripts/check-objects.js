@@ -14,6 +14,8 @@ const emails = [`object-a-${marker}@example.com`, `object-b-${marker}@example.co
 const userIds = [];
 const houseIds = [];
 const categoryIds = [];
+// Pessoa autenticada de cada conta, no formato que os services recebem.
+const actors = [];
 let database;
 let server;
 try {
@@ -23,6 +25,7 @@ try {
     const user = await registerUser({ name: 'Teste Objetos', email, password: 'TesteObjetos123!' });
     userIds.push(new ObjectId(user.id));
     houseIds.push(new ObjectId(user.houseId));
+    actors.push({ _id: new ObjectId(user.id), houseId: new ObjectId(user.houseId) });
     tokens.push((await loginUser({ email, password: 'TesteObjetos123!' })).token);
   }
   const category = await createCategory({ name: `Objetos-${marker}` });
@@ -62,9 +65,9 @@ try {
   const filterCategory = await createCategory({ name: `Filtro-${marker}` });
   categoryIds.push(new ObjectId(filterCategory.id));
   const extraObjects = [
-    await createObject({ name: 'Câmara (A+B).01', categoryId: category.id }, userIds[0], houseIds[0]),
-    await createObject({ name: 'Portátil secundário', categoryId: filterCategory.id }, userIds[0], houseIds[0]),
-    await createObject({ name: 'Portátil pessoal', categoryId: category.id }, userIds[1], houseIds[1])
+    await createObject({ name: 'Câmara (A+B).01', categoryId: category.id }, actors[0]),
+    await createObject({ name: 'Portátil secundário', categoryId: filterCategory.id }, actors[0]),
+    await createObject({ name: 'Portátil pessoal', categoryId: category.id }, actors[1])
   ];
   response = await request(0, 'GET', '?search=PORT');
   assert.equal(response.status, 200);
@@ -114,7 +117,7 @@ try {
   const raceId = new ObjectId(raceCategory.id);
   categoryIds.push(raceId);
   await Promise.allSettled([
-    createObject({ name: 'Teste concorrente', categoryId: raceCategory.id }, userIds[0], houseIds[0]),
+    createObject({ name: 'Teste concorrente', categoryId: raceCategory.id }, actors[0]),
     deleteCategory(raceCategory.id)
   ]);
   const referenced = await database.collection('objects').countDocuments({ categoryId: raceId });
@@ -168,7 +171,7 @@ try {
 
   // Referência técnica temporária para testar a regra, antes do modelo de tarefas.
   // O id do objeto identifica exclusivamente os dados deste teste.
-  const task = await database.collection('tasks').insertOne(buildTask({ objectId: object.id, title: 'Cuidado temporário', dueOn: '2026-11-08' }, userIds[0]));
+  const task = await database.collection('tasks').insertOne(buildTask({ objectId: object.id, title: 'Cuidado temporário', dueOn: '2026-11-08' }, houseIds[0]));
   try {
     assert.equal((await request(0, 'DELETE', `/${object.id}`)).status, 409);
     assert.equal((await request(0, 'GET', `/${object.id}`)).status, 200);
@@ -182,7 +185,7 @@ try {
 } finally {
   if (database) {
     // Elimina apenas dados pertencentes às contas aleatórias deste teste.
-    if (userIds.length) await database.collection('tasks').deleteMany({ userId: { $in: userIds } });
+    if (userIds.length) await database.collection('tasks').deleteMany({ houseId: { $in: houseIds } });
     if (userIds.length) {
       await database.collection('objects').deleteMany({ houseId: { $in: houseIds } });
       await database.collection('sessions').deleteMany({ userId: { $in: userIds } });

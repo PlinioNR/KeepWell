@@ -16,6 +16,8 @@ const emails = [`photo-a-${marker}@example.com`, `photo-b-${marker}@example.com`
 const userIds = [];
 const houseIds = [];
 const keys = new Set();
+// Pessoa autenticada de cada conta, no formato que os services recebem.
+const actors = [];
 let database;
 let categoryId;
 let server;
@@ -26,6 +28,7 @@ try {
     const user = await registerUser({ name: 'Teste Fotografia', email, password: 'TesteFoto123!' });
     userIds.push(new ObjectId(user.id));
     houseIds.push(new ObjectId(user.houseId));
+    actors.push({ _id: new ObjectId(user.id), houseId: new ObjectId(user.houseId) });
     tokens.push((await loginUser({ email, password: 'TesteFoto123!' })).token);
   }
   await database.collection('users').updateOne({ _id: userIds[2] }, {
@@ -33,7 +36,7 @@ try {
   });
   const category = await createCategory({ name: `Fotos-${marker}` });
   categoryId = new ObjectId(category.id);
-  const object = await createObject({ name: 'Objeto com foto', categoryId: category.id }, userIds[0], houseIds[0]);
+  const object = await createObject({ name: 'Objeto com foto', categoryId: category.id }, actors[0]);
   const _id = new ObjectId(object.id);
   await new Promise(resolve => { server = app.listen(0, '127.0.0.1', resolve); });
   const base = `http://127.0.0.1:${server.address().port}/objects/${object.id}`;
@@ -119,7 +122,7 @@ try {
     body: JSON.stringify({ name: 'Mudança do membro' })
   })).status, 200);
 
-  const task = await database.collection('tasks').insertOne(buildTask({ objectId: object.id, title: 'Cuidado temporário', dueOn: '2026-11-08' }, userIds[0]));
+  const task = await database.collection('tasks').insertOne(buildTask({ objectId: object.id, title: 'Cuidado temporário', dueOn: '2026-11-08' }, houseIds[0]));
   try {
     assert.equal((await fetch(base, { method: 'DELETE', headers: headers(0) })).status, 409);
     assert.equal((await fetch(`${base}/photo`, { headers: headers(0) })).status, 200);
@@ -134,7 +137,7 @@ try {
   if (database && userIds.length) {
     const objects = await database.collection('objects').find({ houseId: { $in: houseIds } }).toArray();
     for (const object of objects) if (object.photoKey) keys.add(object.photoKey);
-    await database.collection('tasks').deleteMany({ userId: { $in: userIds } });
+    await database.collection('tasks').deleteMany({ houseId: { $in: houseIds } });
     await database.collection('objects').deleteMany({ houseId: { $in: houseIds } });
     await database.collection('sessions').deleteMany({ userId: { $in: userIds } });
     await database.collection('users').deleteMany({ _id: { $in: userIds }, email: { $in: emails } });

@@ -1,4 +1,3 @@
-import { scopeFor } from './house-access.js';
 import { getDatabase } from '../database.js';
 import { buildTaskFilter, lisbonDate } from './tasks.js';
 
@@ -6,7 +5,7 @@ const limit = 20;
 
 export async function listNotifications(actor, now = new Date()) {
   const db = getDatabase();
-  const scope = scopeFor(actor);
+  const scope = { houseId: actor.houseId };
   const tasks = db.collection('tasks');
   const objects = db.collection('objects');
   const today = lisbonDate(now);

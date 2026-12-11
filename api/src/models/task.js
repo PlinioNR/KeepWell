@@ -6,7 +6,8 @@ export const validateTaskDate = value => parseDate(value, 'A data prevista deve 
 
 // Valida o pedido e devolve o cuidado a guardar.
 // O estado e as datas internas são definidos pelo servidor, nunca pelo cliente.
-export function buildTask(body, userId) {
+// A casa vem da sessão, nunca do pedido.
+export function buildTask(body, houseId) {
   checkFields(body, ['objectId', 'title', 'description', 'dueOn', 'repeatEveryDays', 'reminderEnabled'],
     'Envia apenas objectId, title, description, dueOn, repeatEveryDays e reminderEnabled.');
   const { reminderEnabled = false, repeatEveryDays = null } = body;
@@ -18,7 +19,7 @@ export function buildTask(body, userId) {
   const now = new Date();
   return {
     objectId: parseId(body.objectId, 'Seleciona um objeto válido.'),
-    userId,
+    houseId,
     title: cleanLine(body.title, 2, 120, 'O título deve ter entre 2 e 120 caracteres.'),
     description: cleanText(body.description, 1000, 'A descrição do cuidado deve ser texto com até 1000 caracteres.'),
     dueOn: validateTaskDate(body.dueOn),
